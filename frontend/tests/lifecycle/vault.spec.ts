@@ -45,7 +45,10 @@ test("two accounts manage, share, revoke, recover and purge a real file", async 
   let ownerCreated = false;
   let readerCreated = false;
   try {
-    await page.goto("/");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
     await page.goto("/register");
     await page.locator("#register-name").fill("Vault Owner");
     await page.locator("#register-email").fill(ownerEmail);
@@ -62,7 +65,11 @@ test("two accounts manage, share, revoke, recover and purge a real file", async 
     readerCreated = true;
     expect((await reader.post("/api/auth/login", { data: { email: readerEmail, password } })).status()).toBe(200);
 
-    await page.goto("/files");
+    await button("Open navigation menu").click();
+    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "My Files" }).click();
+    await expect(page).toHaveURL(/\/files$/);
+    await page.setViewportSize({ width: 820, height: 1180 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(821);
     await button("Upload File").click();
     const upload = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/files/upload");
     await page.getByLabel("Choose files to upload").setInputFiles({ name: filename, mimeType: "text/plain", buffer: fixture });
@@ -71,6 +78,7 @@ test("two accounts manage, share, revoke, recover and purge a real file", async 
     expect(uploaded.checksum).toBe(digest);
     const path = "/api/files/" + uploaded.id;
     await button("Done").click();
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dashboard");
     await expect(page.getByText(filename, { exact: true }).first()).toBeVisible();
     await page.goto("/files");

@@ -215,7 +215,7 @@ Comprehensive engineering documentation is available in the [`docs/`](./docs) di
 - [REST API Endpoint Specification](./docs/api.md)
 - [Security Engineering & Defense-in-Depth](./docs/security.md)
 - [Production Deployment & Infrastructure Guide](./docs/deployment.md)
-- [Move the API to a container host with Neon PostgreSQL](./docs/backend-migration.md)
+- [Deploy the existing API to Fly.io with Neon PostgreSQL and private S3 storage](./docs/backend-migration.md)
 
 ---
 

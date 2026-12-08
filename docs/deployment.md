@@ -221,14 +221,14 @@ document. Do not "repair" the database checksum to match placeholder text.
 | Setting | Purpose |
 |---|---|
 | `ENVIRONMENT`, `DEBUG` | Use `production` with debugging disabled on public services. |
-| `DATABASE_URL` | SQLAlchemy connection string. Render supplies its private PostgreSQL URL. Native development defaults to SQLite. |
+| `DATABASE_URL` | SQLAlchemy connection string. Render supplies its private PostgreSQL URL. Production requires an explicit URL. A self-hosted SQLite database needs an absolute path on a persistent mount. Native development defaults to SQLite. |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | PostgreSQL connections per process and overflow allowance. Both default to 5. |
 | `APP_SECRET` | Random server-side JWT signing secret of at least 32 characters in production. Keep it stable across deployments. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Access and refresh token lifetimes. Defaults are 30 minutes and 7 days. |
 | `COOKIE_SECURE`, `COOKIE_SAMESITE` | Require secure cookies in production. SameSite defaults to `lax`. |
 | `FRONTEND_URL`, `BACKEND_URL`, `CORS_ORIGINS` | Public HTTPS origins and comma-separated browser origins allowed by the API. |
 | `NEXT_PUBLIC_API_URL`, `INTERNAL_BACKEND_URL` | Leave the public API prefix empty for same-origin requests. Build the frontend with the backend origin for rewrites. |
-| `STORAGE_BACKEND`, `LOCAL_STORAGE_PATH` | Select `s3` or `local`. A filesystem service needs a persistent mount for originals. |
+| `STORAGE_BACKEND`, `LOCAL_STORAGE_PATH` | Select `s3` or `local`. Production filesystem storage needs an absolute directory on a persistent mount. The configuration rejects temporary paths. |
 | `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL` | Private bucket, signing region and optional S3-compatible endpoint. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_CREATE_BUCKET` | Server credentials and optional development bucket creation. Use an existing private bucket in production. |
 | `RATE_LIMIT_ENABLED`, `RATE_LIMIT_AUTH`, `RATE_LIMIT_UPLOAD`, `RATE_LIMIT_DEFAULT` | Enable per-process request limiting and configure the limits per client. Defaults are 10, 30 and 120 requests per minute respectively. |

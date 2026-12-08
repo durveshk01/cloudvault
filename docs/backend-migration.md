@@ -1,6 +1,6 @@
 # Move the CloudVault API to another host
 
-The backend runs as a Linux container on Railway or a Docker host. Neon provides a persistent PostgreSQL destination. The existing private Supabase S3 bucket can continue serving the same object keys. The frontend can stay at its current Render address. The new host's HTTP ingress and scratch space must accommodate the configured file size, including multipart version uploads.
+The existing FastAPI container can run on Fly.io, Railway or a Docker host. Neon can hold the PostgreSQL metadata. The existing private Supabase S3 bucket can serve the same object keys. The Next.js frontend can keep its current Render address. The API host needs space for temporary transfer files and must accept the configured file size, including multipart version uploads.
 
 ## Preserve the existing vault
 
@@ -27,7 +27,7 @@ UNION ALL SELECT 'share_links', count(*) FROM share_links;
 
 ## Run the container
 
-The **Publish backend container** GitHub workflow builds the backend Dockerfile, runs Alembic against PostgreSQL 16, restores a custom-format dump to a second database, and replaces the API container. It checks the original account, folder, two file versions and a password-protected share against that database. A successful run publishes `ghcr.io/durveshk01/cloudvault-api:<full-commit-sha>`. Use the recorded registry digest to pin an exact release. A host can also build the `backend` directory directly from GitHub.
+The **Publish backend container** GitHub workflow migrates PostgreSQL 16 and exercises the production API against a private MinIO bucket. It checks anonymous object access, replaces both containers, restores a custom-format dump to a second database, and downloads both versions by checksum. Deleting the disposable account must empty the bucket. A successful run publishes `ghcr.io/durveshk01/cloudvault-api:<full-commit-sha>`. A host can also build the `backend` directory directly from GitHub.
 
 On Railway, create a project, add a service using that image or the repository's `backend` root, and generate a public HTTPS domain. Set the service health path to `/health/ready`. The image migrates on startup and listens on the host-provided `PORT`, with 8000 as the fallback. For the initial migration, start a single replica. A host that scales to zero needs an external schedule for maintenance.
 
@@ -43,6 +43,16 @@ On Railway, create a project, add a service using that image or the repository's
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Server-only S3 credentials for that bucket, stored in the new host's secret manager |
 | `MAX_FILE_SIZE_MB` | `50` for the existing storage plan |
 | `CLOUDVAULT_RELEASE_SHA` | Git SHA for source builds without provider Git metadata. Published container images include the revision. |
+
+### Deploy the verified image on Fly.io
+
+1. In a Fly.io organization with compute capacity, use `fly apps create <app-name> --org <org-slug>` to reserve a dedicated API app. The manifest runs one always-on machine in Seattle for background cleanup. Review the organization's machine pricing before enabling billing.
+2. Put the values of `DATABASE_URL`, `APP_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and `BACKEND_URL` into a private dotenv file outside the repository. Set `BACKEND_URL` to the app's assigned HTTPS origin. Import the file with `fly secrets import --app <app-name> < /private/path/cloudvault.env` from a POSIX shell. The manifest already configures the current frontend origin, secure cookies, S3 and the 50 MiB file limit. Adjust the two frontend origin settings if using another frontend.
+3. In GitHub Actions repository settings, set the variable `FLY_APP_NAME` to the Fly app name and the secret `FLY_API_TOKEN` to an app-scoped deploy token from `fly tokens create deploy --app <app-name>`. The database password and storage credentials stay on Fly.
+4. Run **Actions → Deploy backend to Fly.io → Run workflow** on `main`. Enter the 40-character revision from a successful **Publish backend container** run. The workflow copies that image into the app's registry, deploys by digest, checks the live API revision, and uses a disposable account to verify a 9 MiB transfer, version history, sharing and account cleanup. Deployment and verification use the candidate's own hostname.
+5. Check the restored existing account and its known files using the procedure below. For a separate transfer check, run `node scripts/check-backend-transfer.mjs https://<app-name>.fly.dev <full-revision>`. Use the app's Fly dashboard for machine logs and resource usage.
+
+[Fly deployment manifest](../deploy/fly.toml) · [Deploy backend to Fly.io](https://github.com/durveshk01/cloudvault/actions/workflows/fly-backend.yml) · [Fly app pricing](https://fly.io/docs/about/pricing/)
 
 ## Verify and switch the frontend
 

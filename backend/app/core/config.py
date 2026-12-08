@@ -1,8 +1,17 @@
 from pathlib import Path
+from tempfile import gettempdir
 from typing import Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
+from sqlalchemy.engine import make_url
+
+
+def persistent_path(value: str | None) -> bool:
+    if not value or not Path(value).is_absolute():
+        return False
+    path = Path(value).resolve()
+    return not any(path.is_relative_to(root) for root in (Path("/tmp").resolve(), Path(gettempdir()).resolve()))
 
 
 class Settings(BaseSettings):
@@ -52,6 +61,7 @@ class Settings(BaseSettings):
         "env_file": (str(Path(__file__).resolve().parents[3] / ".env"), ".env"),
         "case_sensitive": True,
         "extra": "ignore",
+        "hide_input_in_errors": True,
     }
 
     @model_validator(mode="after")
@@ -67,8 +77,15 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires DEBUG=false and COOKIE_SECURE=true")
             if not self.FRONTEND_URL.startswith("https://") or not self.BACKEND_URL.startswith("https://"):
                 raise ValueError("Production frontend and backend URLs must use HTTPS")
-            if self.STORAGE_BACKEND == "local" and self.LOCAL_STORAGE_PATH.startswith("/tmp"):
-                raise ValueError("Production local storage requires a persistent disk, not /tmp")
+            if "DATABASE_URL" not in self.model_fields_set:
+                raise ValueError("Set DATABASE_URL to the production metadata database")
+            database = make_url(self.DATABASE_URL)
+            if database.get_backend_name() == "sqlite" and (
+                not persistent_path(database.database) or database.query.get("mode") == "memory"
+            ):
+                raise ValueError("Production SQLite requires an absolute database path on a persistent mount")
+            if self.STORAGE_BACKEND == "local" and not persistent_path(self.LOCAL_STORAGE_PATH):
+                raise ValueError("Production local storage requires an absolute directory on a persistent mount")
             if self.SEED_DEMO and not self.DEMO_PASSWORD:
                 raise ValueError("Production demo seeding requires DEMO_PASSWORD")
         return self

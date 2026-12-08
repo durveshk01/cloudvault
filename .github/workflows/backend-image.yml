@@ -7,12 +7,14 @@ on:
     paths:
       - 'backend/**'
       - 'scripts/test-backend-image.mjs'
+      - 'scripts/check-backend-transfer.mjs'
+      - 'docker/minio/**'
       - '.github/workflows/backend-image.yml'
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       packages: write
@@ -36,7 +38,9 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$IMAGE:$GITHUB_SHA" backend
-      - name: Verify migration, HTTP transfers and persistence across container replacement
+      - name: Build the pinned MinIO server for the private bucket
+        run: docker build -t cloudvault-minio:ci docker/minio
+      - name: Verify PostgreSQL restore and file integrity after replacing the API and object store
         run: node scripts/test-backend-image.mjs "$IMAGE:$GITHUB_SHA"
         env:
           CLOUDVAULT_TEST_NETWORK: ${{ job.services.postgres.network }}
