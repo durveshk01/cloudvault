@@ -139,14 +139,22 @@ test("two accounts manage, share, revoke, recover and purge a real file", async 
     expect(await shared.body()).toEqual(fixture);
     expect((await owner.delete("/api/share-links/" + sharing.id, { headers: { Origin: origin } })).ok()).toBe(true);
     expect([404, 410]).toContain((await guest.post(publicPath, { headers: { "X-Share-Password": password } })).status());
-    await action(renamed, "Move to Trash");
+    const moveToTrash = async () => {
+      const [response] = await Promise.all([
+        page.waitForResponse(res => res.request().method() === "DELETE" && new URL(res.url()).pathname === path),
+        action(renamed, "Move to Trash"),
+      ]);
+      expect(response.status()).toBe(200);
+      await expect(button("Actions for " + renamed)).toHaveCount(0);
+    };
+    await moveToTrash();
     await page.goto("/trash");
     const row = page.getByRole("row").filter({ hasText: renamed });
     await row.getByRole("button", { name: "Restore" }).click();
     await expect(row).toHaveCount(0);
     expect(await (await owner.get(path + "/download")).body()).toEqual(fixture);
     await page.goto("/recent");
-    await action(renamed, "Move to Trash");
+    await moveToTrash();
     await page.goto("/trash");
     await row.getByTitle("Delete Permanently").click();
     await expect(row).toHaveCount(0);

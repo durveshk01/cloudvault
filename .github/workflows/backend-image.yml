@@ -24,7 +24,7 @@ jobs:
         env:
           POSTGRES_DB: cloudvault
           POSTGRES_HOST_AUTH_METHOD: trust
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 15
+        options: --health-cmd "pg_isready -U postgres -d cloudvault" --health-interval 5s --health-timeout 3s --health-retries 15
     env:
       IMAGE: ghcr.io/durveshk01/cloudvault-api
     steps:
