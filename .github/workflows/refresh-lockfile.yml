@@ -1,0 +1,25 @@
+name: Refresh frontend lockfile
+on:
+  push:
+    branches: [maintenance/cloudvault-lockfile-20261208]
+permissions:
+  contents: read
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolve patched transitive dependencies
+        run: npm audit fix --package-lock-only --ignore-scripts
+      - name: Verify clean install and dependency audit
+        run: |
+          npm ci --ignore-scripts
+          npm audit
+      - name: Export lockfile patch for review
+        run: git diff --no-color -- package-lock.json
