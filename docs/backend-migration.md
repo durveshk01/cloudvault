@@ -1,6 +1,6 @@
 # Move the CloudVault API to another host
 
-The backend runs as a Linux container. Railway, a container service such as Cloud Run, or a Docker host can run it. Neon provides a persistent PostgreSQL destination. The existing private Supabase S3 bucket can continue serving the same object keys. The frontend can stay at its current Render address.
+The backend runs as a Linux container on Railway or a Docker host. Neon provides a persistent PostgreSQL destination. The existing private Supabase S3 bucket can continue serving the same object keys. The frontend can stay at its current Render address. The new host's HTTP ingress and scratch space must accommodate the configured file size, including multipart version uploads.
 
 ## Preserve the existing vault
 
@@ -27,7 +27,7 @@ UNION ALL SELECT 'share_links', count(*) FROM share_links;
 
 ## Run the container
 
-The **Publish backend container** GitHub workflow builds the backend Dockerfile, runs Alembic against PostgreSQL 16, and exercises a real upload and download across replacement of the API container. A successful run publishes `ghcr.io/durveshk01/cloudvault-api:<full-commit-sha>`. Use the recorded registry digest to pin an exact release. A host can also build the `backend` directory directly from GitHub.
+The **Publish backend container** GitHub workflow builds the backend Dockerfile, runs Alembic against PostgreSQL 16, restores a custom-format dump to a second database, and replaces the API container. It checks the original account, folder, two file versions and a password-protected share against that database. A successful run publishes `ghcr.io/durveshk01/cloudvault-api:<full-commit-sha>`. Use the recorded registry digest to pin an exact release. A host can also build the `backend` directory directly from GitHub.
 
 On Railway, create a project, add a service using that image or the repository's `backend` root, and generate a public HTTPS domain. Set the service health path to `/health/ready`. The image migrates on startup and listens on the host-provided `PORT`, with 8000 as the fallback. For the initial migration, start a single replica. A host that scales to zero needs an external schedule for maintenance.
 

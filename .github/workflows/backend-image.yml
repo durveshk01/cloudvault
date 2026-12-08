@@ -40,6 +40,7 @@ jobs:
         run: node scripts/test-backend-image.mjs "$IMAGE:$GITHUB_SHA"
         env:
           CLOUDVAULT_TEST_NETWORK: ${{ job.services.postgres.network }}
+          CLOUDVAULT_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
