@@ -6,7 +6,7 @@ The existing FastAPI container can run on Fly.io, Railway or a Docker host. Neon
 
 1. Obtain a backup of the existing CloudVault PostgreSQL database or its direct connection URL from the Render database dashboard. If Render has suspended or expired the database, check its backup and recovery options before starting a new vault. The object bucket contains file bytes. Accounts, ownership, folder structure, version mapping, quotas and sharing records live in PostgreSQL.
 2. Create an empty PostgreSQL database and an application role on Neon. Use TLS. Choose a region close to the API and object storage. For a final cutover, pause writes to the old application and take the final backup. Keep the old database and bucket until the replacement passes verification.
-3. Run the following with compatible PostgreSQL client tools in a private operator environment. Supply the two direct connection URLs through the environment. Use ordinary PostgreSQL URLs for these commands. Keep the backup outside the source checkout.
+3. Run the following with compatible PostgreSQL client tools in a private operator environment. The Render blueprint sets `ipAllowList: []`. Use a service on Render's private network for the export, or temporarily allow the operator's specific egress IP and remove it after the backup. Use TLS for external connections. Supply the two direct PostgreSQL URLs through the environment. Keep the backup outside the source checkout.
 
 ```bash
 pg_dump --format=custom --no-owner --no-acl --file=cloudvault-metadata.dump "$SOURCE_DIRECT_URL"
@@ -14,7 +14,7 @@ pg_restore --list cloudvault-metadata.dump
 pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname="$TARGET_DIRECT_URL" cloudvault-metadata.dump
 ```
 
-Run the following counts on both databases at the same write cutoff. Compare the retained file and version checksums for representative accounts. Only the counts need to leave the database console.
+Run the following counts on both databases at the same write cutoff. Compare the retained file and version checksums for representative accounts. If the restored metadata refers to missing objects, restore the original bytes at their recorded keys from a file backup and verify their SHA-256 before switching traffic. Only the counts need to leave the database console.
 
 ```sql
 SELECT 'users' AS kind, count(*) AS records FROM users

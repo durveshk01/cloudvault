@@ -1,9 +1,15 @@
-# Completion checklist
+# CloudVault verification record
 
-Scope: finish and verify the existing application, prioritizing failed document
-downloads. Preserve all pre-existing local changes. Do not deploy/provision or
-modify real user data during verification. The user subsequently authorized
-committing and pushing all updated source to the existing GitHub repository.
+## December 8, 2026
+
+- Release `3406a1d` passed 109 backend tests, 10 web unit tests, five PDF browser tests and two browser scenarios against the real API and PostgreSQL. The full-stack runner also checked six HTTP endpoints and downloaded the original 8,192 bytes after an API restart. [CI results](https://github.com/durveshk01/cloudvault/actions/runs/48053813892)
+- The container test used a private MinIO bucket, replaced both the API and the object store, and restored a PostgreSQL dump. Both file versions survived. The original contained 9,437,201 bytes. Anonymous object access returned HTTP 403, and deleting the test account emptied the bucket. The published API image digest is `sha256:91db11420e1a959ee02df41360df282fb5fe7d1aadd60c4d9c1d95df4c2271aa`. [Image and restore results](https://github.com/durveshk01/cloudvault/actions/runs/48053813689)
+- The external Render probe for the preceding release reached the login page. Backend liveness, database readiness and the frontend API proxy timed out. The production smoke run for `3406a1d` records the separate live result. [Preceding smoke](https://github.com/durveshk01/cloudvault/actions/runs/48046093138) · [Release smoke](https://github.com/durveshk01/cloudvault/actions/runs/48053813651)
+- The Fly.io workflow deploys the verified image and tests the candidate API before the frontend is switched. Recovery of existing accounts and files requires the source metadata and matching objects. [Migration and cutover](backend-migration.md)
+
+## Historical download-repair checklist
+
+The entries below record the initial investigation. The November follow-up covers the subsequent PDF rendering fix, Docker restart, signed APK and live Supabase transfer. [November verification](project-health-2026-11-21.md)
 
 - [x] Trace download/preview bytes from browser through API and storage.
 - [x] Identify unsafe seed recovery and temporary production storage.
