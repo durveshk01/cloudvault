@@ -109,7 +109,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-File-Size", "X-Content-SHA256"],
+    expose_headers=["Content-Disposition", "X-File-Size", "X-Content-SHA256", "Retry-After"],
 )
 
 # Include API routers
@@ -142,7 +142,8 @@ def readiness_check(db: Annotated[Session, Depends(get_db)]):
         db.execute(text("SELECT 1"))
     except SQLAlchemyError:
         return JSONResponse(status_code=503, content={"status": "unavailable", "service": settings.APP_NAME})
-    return {"status": "ready", "service": settings.APP_NAME, "version": "1.1.0", "revision": os.environ.get("RENDER_GIT_COMMIT")}
+    revision = os.getenv("RENDER_GIT_COMMIT") or os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("CLOUDVAULT_RELEASE_SHA")
+    return {"status": "ready", "service": settings.APP_NAME, "version": "1.1.0", "revision": revision}
 
 
 @app.exception_handler(Exception)

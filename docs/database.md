@@ -15,6 +15,9 @@ erDiagram
     USERS ||--o{ FILE_SHARES : shares_or_receives
     USERS ||--o{ ACTIVITY_LOGS : performs
     USERS ||--o{ NOTIFICATIONS : receives
+    USERS ||--o{ AUTH_SESSIONS : authenticates
+    USERS ||--o{ UPLOAD_SESSIONS : stages
+    UPLOAD_SESSIONS ||--o{ UPLOAD_PARTS : contains
 
     FOLDERS ||--o{ FOLDERS : contains
     FOLDERS ||--o{ FILES : contains
@@ -39,10 +42,9 @@ Represents registered users in the system.
 | `email` | `VARCHAR(255)` | UNIQUE, NOT NULL, INDEX | Primary login email |
 | `password_hash` | `VARCHAR(255)` | NOT NULL | Argon2id cryptographic hash |
 | `full_name` | `VARCHAR(255)` | NOT NULL | User's display name |
-| `storage_quota_bytes` | `BIGINT` | NOT NULL, DEFAULT 5GB | Total quota assigned |
+| `storage_quota_bytes` | `BIGINT` | NOT NULL | Quota assigned at registration from `DEFAULT_STORAGE_QUOTA_BYTES`. Application default 1 GiB, sample environment 5 GiB. |
 | `storage_used_bytes` | `BIGINT` | NOT NULL, DEFAULT 0 | Current aggregated storage |
 | `is_active` | `BOOLEAN` | NOT NULL, DEFAULT TRUE | Account active flag |
-| `is_superuser` | `BOOLEAN` | NOT NULL, DEFAULT FALSE | Administrative privilege flag |
 | `created_at` | `TIMESTAMP` | NOT NULL, DEFAULT NOW() | Account creation timestamp |
 | `updated_at` | `TIMESTAMP` | NULLABLE | Last profile update |
 
@@ -74,9 +76,9 @@ Stores master file metadata.
 | `folder_id` | `UUID` | FK -> `folders.id`, NULLABLE | Parent folder location |
 | `original_filename` | `VARCHAR(255)` | NOT NULL | Client's original filename |
 | `storage_key` | `VARCHAR(512)` | NOT NULL, UNIQUE | Internal blob storage reference |
-| `mime_type` | `VARCHAR(128)` | NULLABLE | Detected MIME type |
+| `mime_type` | `VARCHAR(255)` | NULLABLE | Stored MIME type |
 | `size_bytes` | `BIGINT` | NOT NULL | File size in bytes |
-| `checksum` | `VARCHAR(64)` | NULLABLE | SHA-256 cryptographic digest |
+| `checksum` | `VARCHAR(128)` | NULLABLE | Hex SHA-256 of file contents |
 | `is_starred` | `BOOLEAN` | NOT NULL, DEFAULT FALSE | Favorite/star flag |
 | `is_trashed` | `BOOLEAN` | NOT NULL, DEFAULT FALSE | Soft delete flag |
 | `trashed_at` | `TIMESTAMP` | NULLABLE | Deletion timestamp |
@@ -96,7 +98,7 @@ Retains complete historical version snapshots.
 | `version_number` | `INTEGER` | NOT NULL | Incremental version number |
 | `storage_key` | `VARCHAR(512)` | NOT NULL | Storage key for this specific snapshot |
 | `size_bytes` | `BIGINT` | NOT NULL | Snapshot size in bytes |
-| `checksum` | `VARCHAR(64)` | NULLABLE | SHA-256 digest of this version |
+| `checksum` | `VARCHAR(128)` | NULLABLE | Hex SHA-256 of this version |
 | `uploaded_by` | `UUID` | FK -> `users.id`, NULLABLE | Uploader of this revision |
 | `created_at` | `TIMESTAMP` | NOT NULL, DEFAULT NOW() | Revision timestamp |
 
@@ -122,6 +124,8 @@ Enables arbitrary tag-based indexing and categorization.
 Chronological audit trail of all file and security events (e.g., `file_upload`, `file_download`, `file_share`, `file_trash`, `version_restore`).
 
 ## Upload receipts and deletion recovery
+
+`auth_sessions` binds the user to an expiry, revocation time and hash of the rotating refresh token. `trash_batch_id` groups files and folders removed together so restoring a parent can preserve earlier, independent deletions.
 
 Revision `004_storage_cleanup` adds a cleanup table keyed by object key with an indexed due time. Upload, copy and revision writes create a durable cleanup lease before writing bytes. The transaction that publishes the metadata removes the lease. A deleted file or version enqueues the physical object in the same transaction as its quota update. The maintenance worker retries failed provider deletions.
 

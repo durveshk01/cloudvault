@@ -38,6 +38,6 @@ for (;;) {
   ]);
   if (webReady && apiReady) break;
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new Error("Render did not serve the expected healthy revisions within 15 minutes.");
+  if (remaining <= 0) throw new Error("The hosts did not serve the expected healthy revisions within 15 minutes.");
   await setTimeout(Math.min(20_000, remaining));
 }

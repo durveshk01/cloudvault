@@ -152,19 +152,21 @@ function FilesContent() {
     { id: "all", label: "All Files" },
     { id: "document", label: "Documents" },
     { id: "image", label: "Images" },
-    { id: "video", label: "Media" },
+    { id: "video", label: "Videos" },
+    { id: "audio", label: "Audio" },
     { id: "archive", label: "Archives" },
     { id: "code", label: "Code" },
   ];
 
   return (
     <DashboardLayout>
+      <h1 className="sr-only">{searchParam ? `Search results for ${searchParam}` : breadcrumbs[breadcrumbs.length - 1]?.name || "My Files"}</h1>
       <div className="flex h-full">
         <div className="flex-1 space-y-6 overflow-y-auto pr-2">
           {/* Header & Breadcrumb Nav */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             {/* Breadcrumb Trail */}
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap">
+            <nav aria-label="Folder breadcrumbs" className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap">
               <button
                 onClick={() => navigateToFolder(null)}
                 className={`flex items-center gap-1 hover:text-foreground font-semibold px-2 py-1 rounded-md transition-colors ${
@@ -196,7 +198,7 @@ function FilesContent() {
                   Search results for: &ldquo;{searchParam}&rdquo;
                 </span>
               )}
-            </div>
+            </nav>
 
             {/* Action Buttons */}
             <div className="flex items-center gap-2">
@@ -225,6 +227,7 @@ function FilesContent() {
                 <button
                   key={cat.id}
                   onClick={() => setCategory(cat.id)}
+                  aria-pressed={category === cat.id}
                   className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap transition-colors ${
                     category === cat.id
                       ? "bg-indigo-600 text-white"
@@ -267,6 +270,7 @@ function FilesContent() {
               <div className="flex items-center border border-border rounded-lg overflow-hidden bg-accent/20">
                 <button
                   onClick={() => setViewMode("grid")}
+                  aria-pressed={viewMode === "grid"}
                   className={`p-1.5 transition-colors ${
                     viewMode === "grid"
                       ? "bg-card text-indigo-600 shadow-sm"
@@ -278,6 +282,7 @@ function FilesContent() {
                 </button>
                 <button
                   onClick={() => setViewMode("list")}
+                  aria-pressed={viewMode === "list"}
                   className={`p-1.5 transition-colors ${
                     viewMode === "list"
                       ? "bg-card text-indigo-600 shadow-sm"
@@ -475,7 +480,6 @@ function FilesContent() {
         isOpen={isUploadOpen}
         onClose={() => setIsUploadOpen(false)}
         folderId={currentFolderId}
-        onUploadComplete={loadData}
       />
 
       <NewFolderModal
@@ -501,7 +505,6 @@ function FilesContent() {
         file={versionsFile}
         isOpen={!!versionsFile}
         onClose={() => setVersionsFile(null)}
-        onVersionRestored={loadData}
       />
     </DashboardLayout>
   );

@@ -1,0 +1,49 @@
+name: Publish backend container
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'scripts/test-backend-image.mjs'
+      - '.github/workflows/backend-image.yml'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: cloudvault
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      IMAGE: ghcr.io/durveshk01/cloudvault-api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the API image from this revision
+        run: |
+          docker build --build-arg CLOUDVAULT_RELEASE_SHA="$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$GITHUB_SHA" backend
+      - name: Verify migration, HTTP transfers and persistence across container replacement
+        run: node scripts/test-backend-image.mjs "$IMAGE:$GITHUB_SHA"
+        env:
+          CLOUDVAULT_TEST_NETWORK: ${{ job.services.postgres.network }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the verified revision
+        run: docker push "$IMAGE:$GITHUB_SHA"

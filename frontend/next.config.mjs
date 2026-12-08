@@ -23,7 +23,7 @@ const nextConfig = {
         // Allow bounded large/slow transfers rather than Next's 30s default.
         experimental: { proxyTimeout: 300_000 },
         async headers() {
-          const revision = process.env.RENDER_GIT_COMMIT;
+          const revision = process.env.RENDER_GIT_COMMIT || process.env.RAILWAY_GIT_COMMIT_SHA || process.env.CLOUDVAULT_RELEASE_SHA;
           return revision && /^[a-f0-9]{40}$/.test(revision)
             ? [{ source: "/login", headers: [{ key: "X-CloudVault-Revision", value: revision }] }]
             : [];

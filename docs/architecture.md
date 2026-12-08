@@ -17,7 +17,7 @@ CloudVault follows a clean, decoupled three-tier architecture:
                            │ HTTPS (REST / JSON)
                            ▼
 ┌────────────────────────────────────────────────────────┐
-│             Next.js 14 Frontend Application            │
+│             Next.js 15 Frontend Application            │
 │   (App Router, React 18, Tailwind CSS, TypeScript)     │
 └──────────────────────────┬─────────────────────────────┘
                            │ Reverse Proxy / API Client
@@ -49,9 +49,9 @@ CloudVault follows a clean, decoupled three-tier architecture:
 
 ## 3. Component Breakdown
 
-### 3.1 Next.js 14 Frontend
+### 3.1 Next.js 15 Frontend
 
-- **Framework**: Next.js 14 App Router, React 18, TypeScript.
+- Next.js 15 App Router with React 18 and TypeScript.
 - **Styling**: Tailwind CSS with CSS variable-driven light/dark theming and custom SaaS typography.
 - **State & Context**:
   - `AuthProvider`: Reactive authentication state, session bootstrap, and auto-refresh.
@@ -67,29 +67,14 @@ CloudVault follows a clean, decoupled three-tier architecture:
 
 - **Framework**: FastAPI (Python 3.12) with asynchronous request processing and Pydantic v2 schemas.
 - **Data Access**: SQLAlchemy 2.0 ORM with connection pooling, declarative models, and database-agnostic UUID handling.
-- **Security Middleware**: Content Security Policy (CSP), X-Frame-Options (`SAMEORIGIN`), X-Content-Type-Options (`nosniff`), Strict-Transport-Security (`HSTS`), and Cross-Origin Resource Sharing (`CORS`).
+- The API sends `X-Frame-Options: DENY` on ordinary responses and a sandboxed CSP with explicit frame ancestors on previews. It sends `nosniff`, uses configured CORS origins and enables HSTS in production.
 
 ### 3.3 Storage Abstraction Layer
 
-The `StorageProvider` abstract base class isolates the application from physical disk implementations:
-
-```python
-class StorageProvider(ABC):
-    @abstractmethod
-    async def save_file(self, content: bytes, storage_key: str) -> str: ...
-    
-    @abstractmethod
-    async def get_file(self, storage_key: str) -> bytes: ...
-    
-    @abstractmethod
-    async def delete_file(self, storage_key: str) -> bool: ...
-    
-    @abstractmethod
-    async def file_exists(self, storage_key: str) -> bool: ...
-```
+`save_file_object(storage_key, content)` writes a seekable stream. `get_file_stream(storage_key)` supplies bounded chunks for verification and delivery. Small upload parts use `save_file(storage_key, content)`. Both adapters implement existence, size and deletion operations. [Storage interface](../backend/app/storage/base.py)
 
 - **`LocalStorageProvider`**: Uses non-blocking `asyncio.to_thread` for asynchronous filesystem I/O, prevents directory traversal attacks via path resolution checks, and writes safely to `./storage_data/`.
-- **`S3StorageProvider`**: Connects to AWS S3, Cloudflare R2, or local MinIO instances with presigned URL support.
+- `S3StorageProvider` supports private S3-compatible buckets, multipart transfers and temporary signed PUTs. The download endpoint sends the exact spool it verified, including when the object store supports signed GETs.
 
 ---
 

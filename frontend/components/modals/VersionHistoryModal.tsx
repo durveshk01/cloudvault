@@ -70,8 +70,8 @@ export function VersionHistoryModal({
     setRestoring(versionId); setError(null);
     try {
       await api.restoreVersion(fileId, versionId);
-      await loadVersions();
-      if (onVersionRestored) onVersionRestored();
+      onVersionRestored?.();
+      window.dispatchEvent(new Event("refresh_files"));
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Failed to restore version."); }
     finally { setRestoring(null); }
   };
@@ -86,7 +86,6 @@ export function VersionHistoryModal({
         await api.downloadVersion(file, version);
       } else {
         await api.deleteVersion(file.id, version.id);
-        await loadVersions();
         onVersionRestored?.();
         window.dispatchEvent(new Event("refresh_files"));
       }
@@ -232,7 +231,7 @@ export function VersionHistoryModal({
         </div>
       </div>
     </div>}
-    <UploadModal isOpen={isOpen && !!file && uploadOpen} onClose={() => setUploadOpen(false)} versionFileId={fileId} onUploadComplete={() => { void loadVersions(); onVersionRestored?.(); }} />
+    <UploadModal isOpen={isOpen && !!file && uploadOpen} onClose={() => setUploadOpen(false)} versionFileId={fileId} onUploadComplete={onVersionRestored} />
     </>
   );
 }

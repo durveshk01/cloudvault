@@ -373,7 +373,6 @@ export default function DashboardPage() {
         file={versionsFile}
         isOpen={!!versionsFile}
         onClose={() => setVersionsFile(null)}
-        onVersionRestored={loadDashboard}
       />
     </DashboardLayout>
   );

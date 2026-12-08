@@ -2,7 +2,7 @@
 
 ## 1. Quick Start with Docker Compose
 
-The fastest way to spin up the entire production-grade stack (PostgreSQL, MinIO, FastAPI Backend, Next.js Frontend) is with Docker Compose.
+The development Compose stack starts PostgreSQL, MinIO, FastAPI, Next.js and the NGINX gateway. By default, uploads use the persistent `backend_storage` volume. To use the bundled MinIO for a new installation, set `STORAGE_BACKEND=s3` in `.env`. Existing installations must migrate their objects before changing backends.
 
 ### 1.1 Prerequisites
 - Docker Engine 24+
@@ -107,7 +107,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 cd frontend
 
 # Install Node dependencies
-npm install
+npm ci
 
 # Start Next.js development server
 npm run dev
@@ -220,16 +220,34 @@ document. Do not "repair" the database checksum to match placeholder text.
 
 | Setting | Purpose |
 |---|---|
+| `ENVIRONMENT`, `DEBUG` | Use `production` with debugging disabled on public services. |
+| `DATABASE_URL` | SQLAlchemy connection string. Render supplies its private PostgreSQL URL. Native development defaults to SQLite. |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | PostgreSQL connections per process and overflow allowance. Both default to 5. |
+| `APP_SECRET` | Random server-side JWT signing secret of at least 32 characters in production. Keep it stable across deployments. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Access and refresh token lifetimes. Defaults are 30 minutes and 7 days. |
+| `COOKIE_SECURE`, `COOKIE_SAMESITE` | Require secure cookies in production. SameSite defaults to `lax`. |
+| `FRONTEND_URL`, `BACKEND_URL`, `CORS_ORIGINS` | Public HTTPS origins and comma-separated browser origins allowed by the API. |
+| `NEXT_PUBLIC_API_URL`, `INTERNAL_BACKEND_URL` | Leave the public API prefix empty for same-origin requests. Build the frontend with the backend origin for rewrites. |
+| `STORAGE_BACKEND`, `LOCAL_STORAGE_PATH` | Select `s3` or `local`. A filesystem service needs a persistent mount for originals. |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL` | Private bucket, signing region and optional S3-compatible endpoint. |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_CREATE_BUCKET` | Server credentials and optional development bucket creation. Use an existing private bucket in production. |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_AUTH`, `RATE_LIMIT_UPLOAD`, `RATE_LIMIT_DEFAULT` | Enable per-process request limiting and configure the limits per client. Defaults are 10, 30 and 120 requests per minute respectively. |
+| `SEED_DEMO`, `DEMO_PASSWORD` | Optional demo seeding. Public services default to individual registration. |
 | `MAX_FILE_SIZE_MB` | Per-file limit in MiB for the API and browser profile. The Render blueprint sets 50. |
 | `DEFAULT_STORAGE_QUOTA_BYTES` | Initial quota for newly created accounts. All retained versions consume quota. |
 | `TRASH_RETENTION_DAYS` | Days a file or folder can stay in trash. Default 30. |
 | `MAINTENANCE_INTERVAL_SECONDS` | Interval between bounded cleanup batches. Default 300. Zero selects external scheduling with `python -m app.scripts.maintenance` from the backend directory. |
 | `CLOUDVAULT_TEST_DATABASE_URL` | Optional disposable PostgreSQL database for the system test runner. It runs migrations and creates test accounts. Omit for isolated temporary SQLite. |
 | `CLOUDVAULT_TEST_URL` | Origin used by the standalone Playwright lifecycle suite. |
+| `CLOUDVAULT_TEST_WEB_PORT`, `CLOUDVAULT_TEST_API_PORT` | Local browser runner ports. Defaults are 3101 and 8000. Set the matching `INTERNAL_BACKEND_URL` during the frontend build for a custom API port. |
 | `RENDER_GIT_COMMIT` | Provider-supplied release SHA reported by backend readiness and the frontend login response header. |
 
 The GitHub Actions CI jobs run Python and Node dependency audits, Ruff, ESLint, TypeScript, builds, unit tests and browser tests. The full-system job uses PostgreSQL 16 and filesystem objects and restarts the API. The Production smoke workflow checks the Render revisions, health endpoints, storage, checksummed downloads, sharing and revocation. It deletes its test accounts. Run it again from Actions after a manual deployment.
 
 If readiness succeeds but transfers fail, inspect the backend storage configuration and the Supabase project status. Resume a paused storage project in the Supabase dashboard. Readiness checks database connectivity. The production transfer test separately verifies the object store. If Render reports an expired PostgreSQL database, restore the existing metadata database from backup and point DATABASE_URL at the recovered database. A metadata backup preserves the ownership, shares and version mappings for stored objects.
 
+The Render blueprint selects the free PostgreSQL plan. Check the database's expiration date and backup availability in the dashboard. Before expiration, move the existing database to a retained plan or restore a verified backup on a persistent PostgreSQL service. The S3 bucket alone cannot recover accounts, shares or the mapping from filenames to objects.
+
 In a self-hosted S3 installation set `S3_CREATE_BUCKET=false` for an existing bucket. The bundled development MinIO can create its own bucket. Keep provider credentials in the backend environment and retain database and object backups together.
+
+On providers that support S3 lifecycle rules, configure `AbortIncompleteMultipartUpload` for abandoned provider-level multipart uploads. CloudVault's maintenance worker cleans application-managed sessions, staged parts and queued object keys. The object store manages multipart uploads left open when a process stops during an SDK transfer.

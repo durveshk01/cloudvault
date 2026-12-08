@@ -41,6 +41,28 @@ export interface UploadOptions {
   requestId?: string;
 }
 
+async function waitForRetry(response: Response, deadline: number, signal?: AbortSignal | null): Promise<boolean> {
+  const header = response.headers.get("Retry-After");
+  if (!header) return false;
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  const wait = Math.max(1000, delay);
+  if (!Number.isFinite(wait) || Date.now() + wait > deadline) return false;
+  await response.body?.cancel();
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Request cancelled", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, wait);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+  });
+  return true;
+}
+
 class ApiClient {
   private token: string | null = null;
   private expiresAt = 0;
@@ -110,12 +132,13 @@ class ApiClient {
     return !endpoint.startsWith("/api/public/") && !["/api/auth/login", "/api/auth/register", "/api/auth/logout"].includes(endpoint);
   }
 
-  private async fetchResponse(endpoint: string, options: RequestInit = {}, retry = true): Promise<Response> {
+  private async fetchResponse(endpoint: string, options: RequestInit = {}, retryAuth = true, deadline = Date.now() + 75_000): Promise<Response> {
     const authenticated = this.isAuthenticatedEndpoint(endpoint);
     const generation = this.authGeneration;
     if (authenticated) {
       if (this.signedOut()) throw new ApiError("Please sign in again.", 401);
-      if (!this.token || Date.now() >= this.expiresAt - 30_000) await this.refresh();
+      // A fresh page can authenticate with the existing HttpOnly access cookie.
+      if (this.token && Date.now() >= this.expiresAt - 30_000) await this.refresh();
       this.requireCurrentSession(generation);
     }
     const headers = new Headers(options.headers);
@@ -129,9 +152,14 @@ class ApiClient {
       throw new ApiError("Unable to connect. Check your connection and try again.", 0);
     }
     if (authenticated) this.requireCurrentSession(generation);
-    if (response.status === 401 && authenticated && retry) {
+    const canReplay = (options.method || "GET") === "GET" || endpoint.startsWith("/api/files/upload/resumable/");
+    if (response.status === 429 && authenticated && canReplay && await waitForRetry(response, deadline, options.signal)) {
+      this.requireCurrentSession(generation);
+      return this.fetchResponse(endpoint, options, retryAuth, deadline);
+    }
+    if (response.status === 401 && authenticated && retryAuth) {
       await this.refresh();
-      return this.fetchResponse(endpoint, options, false);
+      return this.fetchResponse(endpoint, options, false, deadline);
     }
     if (!response.ok) {
       if (response.status === 401 && authenticated) this.expireSession();
@@ -363,7 +391,7 @@ class ApiClient {
     if (isNative()) throw new ApiError("Choose files using the Android file picker.", 400);
     if (!file.size) throw new ApiError("Choose a nonempty file.", 400);
     if (options.signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
-    if (!this.token || Date.now() >= this.expiresAt - 30_000) await this.refresh();
+    if (this.token && Date.now() >= this.expiresAt - 30_000) await this.refresh();
     this.requireCurrentSession(generation);
     if (options.signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
     const requestId = options.requestId || crypto.randomUUID();

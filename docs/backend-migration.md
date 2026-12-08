@@ -1,0 +1,53 @@
+# Move the CloudVault API to another host
+
+The backend runs as a Linux container. Railway, a container service such as Cloud Run, or a Docker host can run it. Neon provides a persistent PostgreSQL destination. The existing private Supabase S3 bucket can continue serving the same object keys. The frontend can stay at its current Render address.
+
+## Preserve the existing vault
+
+1. Obtain a backup of the existing CloudVault PostgreSQL database or its direct connection URL from the Render database dashboard. If Render has suspended or expired the database, check its backup and recovery options before starting a new vault. The object bucket contains file bytes. Accounts, ownership, folder structure, version mapping, quotas and sharing records live in PostgreSQL.
+2. Create an empty PostgreSQL database and an application role on Neon. Use TLS. Choose a region close to the API and object storage. For a final cutover, pause writes to the old application and take the final backup. Keep the old database and bucket until the replacement passes verification.
+3. Run the following with compatible PostgreSQL client tools in a private operator environment. Supply the two direct connection URLs through the environment. Use ordinary PostgreSQL URLs for these commands. Keep the backup outside the source checkout.
+
+```bash
+pg_dump --format=custom --no-owner --no-acl --file=cloudvault-metadata.dump "$SOURCE_DIRECT_URL"
+pg_restore --list cloudvault-metadata.dump
+pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname="$TARGET_DIRECT_URL" cloudvault-metadata.dump
+```
+
+Run the following counts on both databases at the same write cutoff. Compare the retained file and version checksums for representative accounts. Only the counts need to leave the database console.
+
+```sql
+SELECT 'users' AS kind, count(*) AS records FROM users
+UNION ALL SELECT 'folders', count(*) FROM folders
+UNION ALL SELECT 'files', count(*) FROM files
+UNION ALL SELECT 'file_versions', count(*) FROM file_versions
+UNION ALL SELECT 'file_shares', count(*) FROM file_shares
+UNION ALL SELECT 'share_links', count(*) FROM share_links;
+```
+
+## Run the container
+
+The **Publish backend container** GitHub workflow builds the backend Dockerfile, runs Alembic against PostgreSQL 16, and exercises a real upload and download across replacement of the API container. A successful run publishes `ghcr.io/durveshk01/cloudvault-api:<full-commit-sha>`. Use the recorded registry digest to pin an exact release. A host can also build the `backend` directory directly from GitHub.
+
+On Railway, create a project, add a service using that image or the repository's `backend` root, and generate a public HTTPS domain. Set the service health path to `/health/ready`. The image migrates on startup and listens on the host-provided `PORT`, with 8000 as the fallback. For the initial migration, start a single replica. A host that scales to zero needs an external schedule for maintenance.
+
+| Backend variable | Value |
+|---|---|
+| `ENVIRONMENT`, `COOKIE_SECURE`, `DEBUG` | `production`, `true`, `false` |
+| `DATABASE_URL` | Secret TLS URL for the restored database. Use Neon's direct endpoint for the initial migration. |
+| `APP_SECRET` | Existing deployment signing secret to preserve valid sessions. Changing it requires users to sign in again. |
+| `FRONTEND_URL`, `CORS_ORIGINS` | Exact public frontend origin, currently `https://cloudvault-frontend-tnwe.onrender.com` |
+| `BACKEND_URL` | New API HTTPS origin |
+| `STORAGE_BACKEND`, `S3_CREATE_BUCKET` | `s3`, `false` |
+| `S3_ENDPOINT_URL`, `S3_REGION`, `S3_BUCKET` | Existing Supabase S3 endpoint, `us-west-1`, `cloudvault-files` |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Server-only S3 credentials for that bucket, stored in the new host's secret manager |
+| `MAX_FILE_SIZE_MB` | `50` for the existing storage plan |
+| `CLOUDVAULT_RELEASE_SHA` | Git SHA for source builds without provider Git metadata. Published container images include the revision. |
+
+## Verify and switch the frontend
+
+Use `/health` for liveness and `/health/ready` for a database query and deployed SHA. Before switching live traffic, check an existing account and download a known file and an old version. Compare their bytes with the stored SHA-256. Use disposable accounts for new uploads, sharing, revocation and deletion. Restart the candidate API and verify the same object again.
+
+Set the frontend build variable `INTERNAL_BACKEND_URL` to the verified new HTTPS origin, keep `NEXT_PUBLIC_API_URL` empty and rebuild. Update the corresponding value in `render.yaml` if the frontend is blueprint-managed. In GitHub **Settings → Secrets and variables → Actions → Variables**, set `CLOUDVAULT_BACKEND_URL` and, if the frontend moved, `CLOUDVAULT_FRONTEND_URL`. Run **Actions → Production smoke → Run workflow**. It verifies both revisions, the frontend proxy and the full browser lifecycle. Resume writes after the checks pass. Rollback to the previous backend requires reconciling any writes accepted since cutover.
+
+[Deployment settings and storage endpoint](deployment.md) · [Backend container builds](https://github.com/durveshk01/cloudvault/actions/workflows/backend-image.yml) · [Neon restore guide](https://neon.com/docs/import/migrate-from-postgres-dump-restore)

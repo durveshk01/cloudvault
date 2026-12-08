@@ -74,6 +74,18 @@ test("two accounts manage, share, revoke, recover and purge a real file", async 
     await page.goto("/dashboard");
     await expect(page.getByText(filename, { exact: true }).first()).toBeVisible();
     await page.goto("/files");
+    await expect(page.getByRole("heading", { level: 1, name: "My Files" })).toHaveCount(1);
+    const audioFilter = button("Audio");
+    const audioList = page.waitForResponse((res) => {
+      const url = new URL(res.url());
+      return url.pathname === "/api/files" && url.searchParams.get("category") === "audio";
+    });
+    await audioFilter.click();
+    expect((await (await audioList).json()).items).toHaveLength(0);
+    await expect(audioFilter).toHaveAttribute("aria-pressed", "true");
+    await button("Documents").click();
+    await expect(button("Actions for " + filename)).toBeVisible();
+    await button("All Files").click();
     await button("New Folder").click();
     await page.getByPlaceholder("e.g. Invoices, Project Assets").fill(folder);
     await button("Create Folder").click();
@@ -198,9 +210,9 @@ test("a reselected file resumes at the committed offset and older versions downl
     await page.getByLabel("Choose files to upload").setInputFiles({ ...input, buffer: Buffer.from("new revision") });
     await expect(page.getByText("Uploaded", { exact: true })).toBeVisible();
     await button("Done").click();
-    const download = page.waitForEvent("download");
-    await button("Download version 1").click();
-    const original = await download;
+    const historicalVersion = button("Download version 1");
+    await expect(historicalVersion).toBeVisible({ timeout: 90_000 });
+    const [original] = await Promise.all([page.waitForEvent("download", { timeout: 120_000 }), historicalVersion.click()]);
     expect(await readFile((await original.path())!)).toEqual(bytes);
     await button("Delete version 1").click();
     await expect(button("Download version 1")).toHaveCount(0);

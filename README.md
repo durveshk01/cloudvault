@@ -11,7 +11,7 @@
 [![Python 3.12](https://img.shields.io/badge/Language-Python_3.12-3776AB.svg?style=flat&logo=python)](https://python.org)
 [![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL_16-4169E1.svg?style=flat&logo=postgresql)](https://www.postgresql.org)
 [![Docker](https://img.shields.io/badge/Deployment-Docker_Compose-2496ED.svg?style=flat&logo=docker)](https://www.docker.com)
-[![Pytest](https://img.shields.io/badge/Backend_Tests-85%20Passed-brightgreen.svg?style=flat)](https://docs.pytest.org)
+[![CloudVault CI](https://github.com/durveshk01/cloudvault/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/durveshk01/cloudvault/actions/workflows/ci.yml)
 
 **CloudVault** is a cloud file storage and secure sharing platform built with **FastAPI**, **Next.js 15 App Router**, **TypeScript**, and **PostgreSQL**, with a separate encrypted on-device Android vault.
 
@@ -27,7 +27,7 @@ The current Android build bundles the complete interface with Capacitor and stor
 - **Drag-and-Drop Uploads**: Upload individual or multiple files with progress tracking, mime-type validation, and duplicate handling.
 - **In-Browser Previews**: Native modal previewing for images, PDFs, code files, and plain text.
 - **Verified Downloads**: Size and SHA-256 checks prevent missing, corrupted, or placeholder content from being saved as a document.
-- **Search & Filtering**: Instant server-side search by filename, category filter (Documents, Images, Media, Archives), and tag filters.
+- Search by filename, then filter by folder, extension, modification date or category, including audio and video. The API also supports tag filtering.
 - **Bulk Actions**: Multi-select toolbar for batch moves, soft-deletes, and restorations.
 - **Interactive Feedback**: Native non-blocking toast notifications for uploads, bulk actions, and link sharing.
 - **PWA Ready**: Web App Manifest and mobile viewport meta for progressive web installation.
@@ -72,7 +72,7 @@ The web version-history dialog can download a specific revision and remove obsol
 ## 🏗️ System Architecture
 
 ```
-Browser (Next.js 14 Frontend @ Port 3000)
+Browser → NGINX gateway / Next.js 15 frontend (port 3000)
     │
     ▼ HTTPS / REST API
 FastAPI Backend Server (@ Port 8000)
@@ -98,7 +98,7 @@ PostgreSQL 16 / SQLite (Metadata, ACL, Activity, Versions)
 Start the complete multi-container stack (PostgreSQL, MinIO, Backend, Frontend) with one command:
 
 ```bash
-# 1. Clone repository and navigate to directory
+git clone https://github.com/durveshk01/cloudvault.git
 cd cloudvault
 
 # 2. Copy sample environment file
@@ -148,8 +148,8 @@ uvicorn app.main:app --reload --port 8000
 ```bash
 cd frontend
 
-# Install Node dependencies
-npm install
+# Install the lockfile with Node 22 or later
+npm ci
 
 # Start Next.js development server
 npm run dev
@@ -215,6 +215,7 @@ Comprehensive engineering documentation is available in the [`docs/`](./docs) di
 - [REST API Endpoint Specification](./docs/api.md)
 - [Security Engineering & Defense-in-Depth](./docs/security.md)
 - [Production Deployment & Infrastructure Guide](./docs/deployment.md)
+- [Move the API to a container host with Neon PostgreSQL](./docs/backend-migration.md)
 
 ---
 

@@ -54,6 +54,25 @@ async function mockApi(page: Page, { corrupt = false, proxyJson = false, empty =
   });
 }
 
+test('a private preview waits for Retry-After before reading the file again', async ({ page }) => {
+  await mockApi(page);
+  const attempts: number[] = [];
+  await page.route(`**/api/files/${file.id}/preview`, async (route) => {
+    attempts.push(Date.now());
+    if (attempts.length <= 2) {
+      await route.fulfill({ status: 429, headers: { "Retry-After": "1" }, body: "" });
+    } else {
+      await route.fallback();
+    }
+  });
+  await page.goto("/files");
+  await page.getByRole("button", { name: file.original_filename, exact: true }).click();
+  await expect(page.locator(`iframe[title="${file.original_filename}"]`)).toBeVisible();
+  expect(attempts).toHaveLength(3);
+  expect(attempts[1] - attempts[0]).toBeGreaterThanOrEqual(1000);
+  expect(attempts[2] - attempts[1]).toBeGreaterThanOrEqual(1000);
+});
+
 for (const legacyBlob of [false, true]) {
 test(`upload, preview, and Unicode-named PDF download preserve original bytes (${legacyBlob ? "legacy Blob" : "current Blob"})`, async ({ page }) => {
   if (legacyBlob) await page.addInitScript(() => {

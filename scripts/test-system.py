@@ -66,7 +66,7 @@ def main():
         origin = f"http://127.0.0.1:{web_port}"
         env = dict(os.environ, ENVIRONMENT="test", DATABASE_URL=os.environ.get("CLOUDVAULT_TEST_DATABASE_URL") or f"sqlite:///{(path / 'vault.db').as_posix()}",
                    STORAGE_BACKEND="local", LOCAL_STORAGE_PATH=str(path / "objects"), FRONTEND_URL=origin,
-                   CORS_ORIGINS=origin, COOKIE_SECURE="false", SEED_DEMO="false", RATE_LIMIT_ENABLED="false",
+                   CORS_ORIGINS=origin, COOKIE_SECURE="false", SEED_DEMO="false", RATE_LIMIT_ENABLED="true",
                    CLOUDVAULT_TEST_URL=origin, PORT=web_port, HOSTNAME="127.0.0.1", MAINTENANCE_INTERVAL_SECONDS="0")
         backend = ROOT / "backend"
         subprocess.run([sys.executable, "-m", "app.scripts.migrate"], cwd=backend, env=env, check=True)
@@ -77,8 +77,6 @@ def main():
             stack.enter_context(server([node, ".next/standalone/server.js"], FRONTEND, env, origin + "/login"))
             subprocess.run([node, str(ROOT / "scripts/check-deployment.mjs"), "--frontend", origin,
                             "--backend", api_origin], check=True)
-            subprocess.run([node, "node_modules/@playwright/test/cli.js", "test", "--config=lifecycle.config.ts"],
-                           cwd=FRONTEND, env=env, check=True)
 
             with httpx.Client(base_url=origin, headers={"Origin": origin}) as client:
                 account = client.post("/api/auth/register", json={**credentials, "full_name": "Restart Test",
@@ -98,6 +96,11 @@ def main():
             assert saved.headers["X-Content-SHA256"] == hashlib.sha256(contents).hexdigest()
             client.request("DELETE", "/api/users/me", json={"current_password": credentials["password"]}).raise_for_status()
             print("PASS account and 8192-byte file persisted across a backend process restart")
+
+        # The browser workload gets its own rate window after the independent restart probe.
+        with server(api, backend, env, api_origin + "/health/ready"):
+            subprocess.run([node, "node_modules/@playwright/test/cli.js", "test", "--config=lifecycle.config.ts"],
+                           cwd=FRONTEND, env=env, check=True)
 
 
 if __name__ == "__main__":

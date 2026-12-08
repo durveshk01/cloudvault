@@ -104,10 +104,6 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       <UploadModal
         isOpen={uploadModalOpen}
         onClose={() => setUploadModalOpen(false)}
-        onUploadComplete={() => {
-          // Trigger file list refresh if on files page
-          window.dispatchEvent(new CustomEvent("refresh_files"));
-        }}
       />
 
       <NewFolderModal
