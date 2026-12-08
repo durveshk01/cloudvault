@@ -16,10 +16,15 @@ jobs:
         with:
           node-version: "22"
       - name: Resolve patched transitive dependencies
-        run: npm audit fix --package-lock-only --ignore-scripts
-      - name: Verify clean install and dependency audit
         run: |
-          npm ci --ignore-scripts
+          npm pkg set 'overrides.tar=^8.0.2'
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts
+      - name: Verify installation and advisories
+        run: |
+          npm ci
           npm audit
-      - name: Export lockfile patch for review
-        run: git diff --no-color -- package-lock.json
+          npm ls tar cross-spawn glob minimatch
+      - name: Export dependency patch for review
+        if: always()
+        run: git diff --no-color -- package.json package-lock.json
