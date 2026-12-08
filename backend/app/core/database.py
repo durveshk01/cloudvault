@@ -30,7 +30,7 @@ else:
         "pool_recycle": 1800,
     }
 
-engine = create_engine(url, connect_args=connect_args, **engine_kwargs)
+engine = create_engine(url, connect_args=connect_args, hide_parameters=True, **engine_kwargs)
 
 if url.startswith("sqlite"):
     @event.listens_for(engine, "connect")

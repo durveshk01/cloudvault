@@ -57,8 +57,10 @@ def determine_mime_type(filename: str, provided_mime: str | None = None) -> str:
     guessed, _ = mimetypes.guess_type(filename)
     if guessed:
         return guessed
-    if provided_mime and "/" in provided_mime:
-        return provided_mime
+    if provided_mime:
+        mime = provided_mime.partition(";")[0].strip().lower()
+        if re.fullmatch(r"[a-z0-9][a-z0-9!#$&^_.+\-]*/[a-z0-9][a-z0-9!#$&^_.+\-]*", mime):
+            return mime
     return "application/octet-stream"
 
 
@@ -98,9 +100,8 @@ def is_previewable(filename: str, mime_type: str | None = None) -> bool:
 def generate_storage_key(user_id: uuid.UUID, filename: str) -> str:
     """Generate a collision-proof, hierarchical, safe storage key."""
     now = datetime.now(UTC)
-    clean_name = sanitize_filename(filename)
     unique_suffix = uuid.uuid4().hex
-    return f"users/{user_id}/{now.year}/{now.month:02d}/{unique_suffix}_{clean_name}"
+    return f"users/{user_id}/{now.year}/{now.month:02d}/{unique_suffix}"
 
 
 def content_disposition(filename: str) -> str:

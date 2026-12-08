@@ -1,12 +1,24 @@
 """File management API endpoints."""
 
 import uuid
+from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.models.file import File
 from app.models.user import User
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.schemas.file import (
@@ -17,12 +29,15 @@ from app.schemas.file import (
     FileResponse,
     FileUpdate,
     FileVersionResponse,
+    ResumableUploadRequest,
+    ResumableUploadState,
     TagResponse,
     UploadCompleteRequest,
     UploadInitiateRequest,
     UploadInitiateResponse,
 )
-from app.services.download_service import stored_response
+from app.services import resumable_upload
+from app.services.download_service import StoredContent, stored_response
 from app.services.file_service import FileService, validate_folder
 from app.services.upload_service import UploadService
 from app.storage import get_storage_provider
@@ -39,6 +54,15 @@ def _to_file_response(file) -> FileResponse:
     return resp
 
 
+def _upload_response(db: Session, file) -> FileResponse:
+    result = _to_file_response(file)
+    result.duplicate_of = db.scalar(select(File.id).where(
+        File.owner_id == file.owner_id, File.checksum == file.checksum, File.size_bytes == file.size_bytes,
+        File.is_trashed.is_(False), File.id != file.id,
+    ).order_by(File.created_at, File.id).limit(1))
+    return result
+
+
 @router.get("", response_model=PaginatedResponse[FileResponse])
 def list_files(
     current_user: Annotated[User, Depends(get_current_user)],
@@ -47,6 +71,10 @@ def list_files(
     category: Literal["all", "document", "image", "video", "audio", "archive", "code"] | None = Query(None),
     tag: str | None = Query(None, max_length=100),
     search: str | None = Query(None, max_length=255),
+    extension: str | None = Query(None, pattern=r"^\.?[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$"),
+    modified_from: date | None = None,
+    modified_to: date | None = None,
+    all_folders: bool = False,
     sort_by: Literal["created_at", "updated_at", "original_filename", "size_bytes"] = Query("created_at"),
     sort_order: Literal["asc", "desc"] = Query("desc"),
     page: int = Query(1, ge=1),
@@ -62,6 +90,10 @@ def list_files(
         starred_only=False,
         trashed_only=False,
         search_query=search,
+        extension=extension,
+        modified_from=modified_from,
+        modified_to=modified_to,
+        all_folders=all_folders,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,
@@ -88,7 +120,7 @@ async def upload_file(
 ):
     """Upload a file with size, type, and quota validation."""
     uploaded = await FileService.upload_file(db, current_user, file, folder_id=folder_id, request_id=idempotency_key)
-    return _to_file_response(uploaded)
+    return _upload_response(db, uploaded)
 
 
 @router.post("/upload/initiate", response_model=UploadInitiateResponse)
@@ -108,7 +140,26 @@ async def complete_upload(
     db: Annotated[Session, Depends(get_db)],
 ):
     """Finalize an upload initiated via presigned URL."""
-    return _to_file_response(await UploadService.complete(db, current_user, req))
+    return _upload_response(db, await UploadService.complete(db, current_user, req))
+
+
+@router.post("/upload/resumable/{receipt}", response_model=ResumableUploadState)
+def begin_resumable(receipt: uuid.UUID, req: ResumableUploadRequest,
+                    current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]):
+    return resumable_upload.begin(db, current_user, receipt, req)
+
+
+@router.put("/upload/resumable/{receipt}", response_model=ResumableUploadState)
+async def append_resumable(receipt: uuid.UUID, request: Request,
+                           current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+                           offset: int = Query(ge=0), checksum: str = Header(alias="X-Part-SHA256", pattern="^[a-f0-9]{64}$")):
+    return await resumable_upload.append(db, current_user, receipt, offset, checksum, request)
+
+
+@router.post("/upload/resumable/{receipt}/complete", response_model=FileResponse)
+async def finish_resumable(receipt: uuid.UUID, current_user: Annotated[User, Depends(get_current_user)],
+                           db: Annotated[Session, Depends(get_db)]):
+    return _upload_response(db, await resumable_upload.finish(db, current_user, receipt))
 
 
 @router.get("/{file_id}", response_model=FileResponse)
@@ -292,3 +343,26 @@ async def restore_version(
     """Restore file to a previous historical version."""
     file = await FileService.restore_version(db, file_id, version_id, current_user.id)
     return _to_file_response(file)
+
+
+@router.get("/{file_id}/versions/{version_id}/download")
+async def download_version(
+    file_id: uuid.UUID, version_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+):
+    file, permission = FileService.check_file_access(db, file_id, current_user.id)
+    if permission == "viewer":
+        raise HTTPException(403, "Editing access is required to download historical content.")
+    if file.is_trashed:
+        raise HTTPException(409, "Restore the file from trash first.")
+    version = FileService.get_version(db, file_id, version_id)
+    return await stored_response(get_storage_provider(), StoredContent.from_version(file, version))
+
+
+@router.delete("/{file_id}/versions/{version_id}", response_model=MessageResponse)
+async def delete_version(
+    file_id: uuid.UUID, version_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+):
+    await FileService.delete_version(db, file_id, version_id, current_user.id)
+    return MessageResponse(message="Version permanently removed.")

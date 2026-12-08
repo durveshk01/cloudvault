@@ -22,6 +22,12 @@ const nextConfig = {
         // Downloads send headers only after the stored object is verified.
         // Allow bounded large/slow transfers rather than Next's 30s default.
         experimental: { proxyTimeout: 300_000 },
+        async headers() {
+          const revision = process.env.RENDER_GIT_COMMIT;
+          return revision && /^[a-f0-9]{40}$/.test(revision)
+            ? [{ source: "/login", headers: [{ key: "X-CloudVault-Revision", value: revision }] }]
+            : [];
+        },
         async rewrites() {
           const backendUrl =
             process.env.INTERNAL_BACKEND_URL ||

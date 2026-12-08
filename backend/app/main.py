@@ -1,7 +1,9 @@
 """CloudVault FastAPI Main Application Entrypoint."""
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+import os
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request, status
@@ -28,6 +30,8 @@ from app.api import (
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import RateLimitMiddleware
+from app.core.upload_limit import UploadBodyLimit
+from app.scripts.maintenance import run_periodically
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +58,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["Cache-Control"] = "no-store"
         if settings.ENVIRONMENT == "production":
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            logging.getLogger("uvicorn.error").info("%s %s %d", request.method, route, response.status_code)
         return response
 
 
@@ -62,7 +68,14 @@ async def lifespan(app: FastAPI):
     if settings.SEED_DEMO:
         from app.scripts.seed import seed_database
         await seed_database()
-    yield
+    task = asyncio.create_task(run_periodically()) if settings.MAINTENANCE_INTERVAL_SECONDS else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 app = FastAPI(
@@ -76,6 +89,7 @@ app = FastAPI(
 
 # GZip Compression for payloads over 1000 bytes
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(UploadBodyLimit)
 
 # Security Headers
 app.add_middleware(SecurityHeadersMiddleware)
@@ -128,12 +142,12 @@ def readiness_check(db: Annotated[Session, Depends(get_db)]):
         db.execute(text("SELECT 1"))
     except SQLAlchemyError:
         return JSONResponse(status_code=503, content={"status": "unavailable", "service": settings.APP_NAME})
-    return {"status": "ready", "service": settings.APP_NAME, "version": "1.1.0"}
+    return {"status": "ready", "service": settings.APP_NAME, "version": "1.1.0", "revision": os.environ.get("RENDER_GIT_COMMIT")}
 
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error("Unhandled request failure on %s", request.url.path, exc_info=exc)
+    logger.error("Unhandled request failure on %s (%s)", getattr(request.scope.get("route"), "path", "unknown route"), type(exc).__name__)
     # Log exception safely without exposing internal tracebacks in production
     if settings.DEBUG:
         return JSONResponse(

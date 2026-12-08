@@ -52,6 +52,10 @@ class RefreshTokenRequest(BaseModel):
     refresh_token: str | None = Field(None, max_length=2048)
 
 
+class DeleteAccountRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
     new_password: str = Field(..., min_length=8, max_length=128)

@@ -18,7 +18,9 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.models.file import File, FileVersion
 from app.models.session import AuthSession
+from app.models.upload import UploadPart, UploadSession
 from app.models.user import User
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -27,6 +29,7 @@ from app.schemas.auth import (
     TokenResponse,
 )
 from app.services.activity_service import ActivityService
+from app.services.storage_cleanup import enqueue_deletion, purge_object
 
 _DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 
@@ -198,6 +201,27 @@ class AuthService:
             resource_type="user",
             resource_id=user.id,
         )
+
+    @staticmethod
+    async def delete_account(db: Session, user_id: uuid.UUID, current_password: str) -> None:
+        user = db.scalar(select(User).where(User.id == user_id).with_for_update().execution_options(populate_existing=True))
+        if user is None or not verify_password(current_password, user.password_hash):
+            raise HTTPException(400, "Current password is incorrect.")
+        keys = set(db.scalars(select(File.storage_key).where(File.owner_id == user_id)))
+        keys.update(db.scalars(select(FileVersion.storage_key).join(File).where(
+            File.owner_id == user_id, FileVersion.deleted_at.is_(None),
+        )))
+        enqueue_deletion(db, keys)
+        for staged in db.scalars(select(UploadSession).where(UploadSession.owner_id == user_id)):
+            if staged.manifest_checksum is None:
+                enqueue_deletion(db, [staged.storage_key], due_at=staged.expires_at + timedelta(hours=1))
+            else:
+                enqueue_deletion(db, db.scalars(select(UploadPart.storage_key).where(UploadPart.upload_id == staged.id)))
+        # Database cascades remove this user's shares, sessions and metadata atomically.
+        db.execute(delete(User).where(User.id == user_id))
+        db.commit()
+        for key in keys:
+            await purge_object(db, key)
 
     @staticmethod
     def update_profile(db: Session, user: User, full_name: str | None) -> User:

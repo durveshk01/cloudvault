@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cloudvault_secure_pass_123}
       POSTGRES_DB: ${POSTGRES_DB:-cloudvault}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -30,8 +30,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-cloudvault_minio}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_secure_pass_123}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -56,13 +56,22 @@ services:
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - ACCESS_TOKEN_EXPIRE_MINUTES=30
       - REFRESH_TOKEN_EXPIRE_DAYS=7
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
+      - BACKEND_URL=${BACKEND_URL:-http://localhost:8000}
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-100}
+      - TRASH_RETENTION_DAYS=${TRASH_RETENTION_DAYS:-30}
+      - MAINTENANCE_INTERVAL_SECONDS=${MAINTENANCE_INTERVAL_SECONDS:-300}
+      - DEFAULT_STORAGE_QUOTA_BYTES=${DEFAULT_STORAGE_QUOTA_BYTES:-1073741824}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-local}
       - LOCAL_STORAGE_PATH=/app/storage_data
       - S3_BUCKET=${S3_BUCKET:-cloudvault-bucket}
-      - S3_ENDPOINT_URL=http://minio:9000
-      - S3_ACCESS_KEY_ID=${MINIO_ROOT_USER:-cloudvault_minio}
-      - S3_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD:-minio_secure_pass_123}
-      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      - S3_ENDPOINT_URL=${S3_ENDPOINT_URL:-http://minio:9000}
+      - S3_CREATE_BUCKET=${S3_CREATE_BUCKET:-true}
+      - S3_REGION=${S3_REGION:-us-east-1}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-${MINIO_ROOT_USER:-cloudvault_minio}}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-${MINIO_ROOT_PASSWORD:-minio_secure_pass_123}}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       # Only the ingress below may assert a client address. Never trust '*'.
       - FORWARDED_ALLOW_IPS=172.29.0.10
     ports:
@@ -70,7 +79,7 @@ services:
     volumes:
       - backend_storage:/app/storage_data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
       interval: 15s
       timeout: 5s
       retries: 3

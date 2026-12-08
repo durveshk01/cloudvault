@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.models.user import User
 from app.schemas.auth import (
     ChangePasswordRequest,
+    DeleteAccountRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
@@ -113,3 +114,13 @@ def change_password(
     AuthService.change_password(db, current_user, req)
     clear_session_cookies(response)
     return MessageResponse(message="Password changed. Please sign in again on your devices.")
+
+
+@router.delete("/users/me", response_model=MessageResponse)
+async def delete_account(
+    req: DeleteAccountRequest, response: Response,
+    current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+):
+    await AuthService.delete_account(db, current_user.id, req.current_password)
+    clear_session_cookies(response)
+    return MessageResponse(message="Your account has been deleted.")

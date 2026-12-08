@@ -3,11 +3,25 @@
 import asyncio
 import hashlib
 import tempfile
+from dataclasses import dataclass
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.utils.file_utils import content_disposition, safe_preview_mime
+
+
+@dataclass(frozen=True)
+class StoredContent:
+    original_filename: str
+    mime_type: str | None
+    storage_key: str
+    size_bytes: int
+    checksum: str | None
+
+    @classmethod
+    def from_version(cls, file, version):
+        return cls(file.original_filename, file.mime_type, version.storage_key, version.size_bytes, version.checksum)
 
 
 class VerifiedFileResponse(StreamingResponse):
@@ -26,6 +40,13 @@ class VerifiedFileResponse(StreamingResponse):
             self.spool.close()
 
 
+def attachment_mime(mime: str | None) -> str:
+    # Existing clients recognize JSON and HTML as proxy errors on a binary route.
+    if mime in {"application/json", "text/html"} or not mime:
+        return "application/octet-stream"
+    return mime if mime.isascii() and mime.isprintable() else "application/octet-stream"
+
+
 async def stored_size(storage, file, *, shared: bool = False) -> int:
     recovery = "Ask the owner to upload the file again." if shared else "Please upload the file again."
     try:
@@ -37,7 +58,7 @@ async def stored_size(storage, file, *, shared: bool = False) -> int:
     return size
 
 
-async def stored_response(storage, file, *, preview: bool = False, shared: bool = False):
+async def verified_spool(storage, file, *, shared: bool = False):
     """Use a bounded spool so corrupt objects never become successful downloads.
 
     Fetch the object only once. Large files roll to temporary disk rather than
@@ -87,6 +108,12 @@ async def stored_response(storage, file, *, preview: bool = False, shared: bool 
     except FileNotFoundError as exc:
         raise HTTPException(404, f"The stored file content is unavailable. {recovery}") from exc
 
+    return content, checksum, size
+
+
+async def stored_response(storage, file, *, preview: bool = False, shared: bool = False):
+    content, checksum, size = await verified_spool(storage, file, shared=shared)
+
     def stream():
         try:
             while chunk := content.read(65536):
@@ -100,6 +127,6 @@ async def stored_response(storage, file, *, preview: bool = False, shared: bool 
     return VerifiedFileResponse(
         stream(),
         spool=content,
-        media_type=safe_preview_mime(file.mime_type) if preview else "application/octet-stream",
+        media_type=safe_preview_mime(file.mime_type) if preview else attachment_mime(file.mime_type),
         headers=headers,
     )

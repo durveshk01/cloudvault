@@ -66,6 +66,10 @@ def test_migrated_sqlite_defaults_support_real_account_and_file_records(tmp_path
                         "share_links": ("is_revoked",), "notifications": ("is_read",),
                     }
                     for row in preserved[table]:
+                        if table == "upload_sessions":
+                            row.update(manifest_checksum=None, received_bytes=0)
+                        if table == "file_versions":
+                            row["deleted_at"] = None
                         for column in boolean_columns.get(table, ()):
                             if row[column] in ("true", "false"):
                                 row[column] = int(row[column] == "true")

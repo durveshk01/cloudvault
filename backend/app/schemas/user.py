@@ -5,6 +5,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.core.config import settings
+
 
 class UserResponse(BaseModel):
     id: uuid.UUID
@@ -12,6 +14,7 @@ class UserResponse(BaseModel):
     full_name: str
     storage_quota_bytes: int
     storage_used_bytes: int
+    max_upload_bytes: int = Field(default_factory=lambda: settings.max_file_size_bytes)
     is_active: bool
     created_at: datetime
     updated_at: datetime | None = None

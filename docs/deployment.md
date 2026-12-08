@@ -95,7 +95,7 @@ pip install -r requirements.txt
 alembic upgrade head
 
 # Seed initial demo account (demo@cloudvault.com / DemoPassword123!)
-python app/scripts/seed.py
+python -m app.scripts.seed
 
 # Run FastAPI server with auto-reload
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
@@ -215,3 +215,21 @@ headers/placeholders; they are not a full structural PDF parser or malware scan.
 Original bytes cannot be recovered from a checksum. Restore a genuine object
 backup, or use **Version History → Upload New Version** to re-upload the original
 document. Do not "repair" the database checksum to match placeholder text.
+
+## Operating and verifying a release
+
+| Setting | Purpose |
+|---|---|
+| `MAX_FILE_SIZE_MB` | Per-file limit in MiB for the API and browser profile. The Render blueprint sets 50. |
+| `DEFAULT_STORAGE_QUOTA_BYTES` | Initial quota for newly created accounts. All retained versions consume quota. |
+| `TRASH_RETENTION_DAYS` | Days a file or folder can stay in trash. Default 30. |
+| `MAINTENANCE_INTERVAL_SECONDS` | Interval between bounded cleanup batches. Default 300. Zero selects external scheduling with `python -m app.scripts.maintenance` from the backend directory. |
+| `CLOUDVAULT_TEST_DATABASE_URL` | Optional disposable PostgreSQL database for the system test runner. It runs migrations and creates test accounts. Omit for isolated temporary SQLite. |
+| `CLOUDVAULT_TEST_URL` | Origin used by the standalone Playwright lifecycle suite. |
+| `RENDER_GIT_COMMIT` | Provider-supplied release SHA reported by backend readiness and the frontend login response header. |
+
+The GitHub Actions CI jobs run Python and Node dependency audits, Ruff, ESLint, TypeScript, builds, unit tests and browser tests. The full-system job uses PostgreSQL 16 and filesystem objects and restarts the API. The Production smoke workflow checks the Render revisions, health endpoints, storage, checksummed downloads, sharing and revocation. It deletes its test accounts. Run it again from Actions after a manual deployment.
+
+If readiness succeeds but transfers fail, inspect the backend storage configuration and the Supabase project status. Resume a paused storage project in the Supabase dashboard. Readiness checks database connectivity. The production transfer test separately verifies the object store. If Render reports an expired PostgreSQL database, restore the existing metadata database from backup and point DATABASE_URL at the recovered database. A metadata backup preserves the ownership, shares and version mappings for stored objects.
+
+In a self-hosted S3 installation set `S3_CREATE_BUCKET=false` for an existing bucket. The bundled development MinIO can create its own bucket. Keep provider credentials in the backend environment and retain database and object backups together.

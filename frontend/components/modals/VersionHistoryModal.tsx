@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useState, useRef } from "react";
-import { History, X, RotateCcw, Upload, CheckCircle2 } from "lucide-react";
+import { History, X, RotateCcw, Upload, CheckCircle2, Download, Trash2 } from "lucide-react";
 import { FileItem, FileVersion } from "@/types";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/utils";
 import { LoadError } from "@/components/ui/LoadError";
+import { useRuntime } from "@/lib/runtime-context";
+import { useAuth } from "@/lib/auth-context";
 import { useDialog } from "@/lib/use-dialog";
 import { UploadModal } from "@/components/modals/UploadModal";
 
@@ -22,6 +24,8 @@ export function VersionHistoryModal({
   onClose,
   onVersionRestored,
 }: VersionHistoryModalProps) {
+  const { native } = useRuntime();
+  const { user } = useAuth();
   const [versions, setVersions] = useState<FileVersion[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -70,6 +74,27 @@ export function VersionHistoryModal({
       if (onVersionRestored) onVersionRestored();
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Failed to restore version."); }
     finally { setRestoring(null); }
+  };
+
+  const handleVersionAction = async (version: FileVersion, action: "download" | "delete") => {
+    if (!file || restoring) return;
+    if (action === "delete" && !confirm(`Permanently delete version ${version.version_number}?`)) return;
+    setRestoring(version.id);
+    setError(null);
+    try {
+      if (action === "download") {
+        await api.downloadVersion(file, version);
+      } else {
+        await api.deleteVersion(file.id, version.id);
+        await loadVersions();
+        onVersionRestored?.();
+        window.dispatchEvent(new Event("refresh_files"));
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Version action failed.");
+    } finally {
+      setRestoring(null);
+    }
   };
 
   return (
@@ -170,6 +195,13 @@ export function VersionHistoryModal({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {!native && <button disabled={!!restoring} onClick={() => handleVersionAction(v, "download")}
+                      className="p-2 rounded-lg hover:bg-accent" aria-label={`Download version ${v.version_number}`}>
+                      <Download className="w-4 h-4" />
+                    </button>}
+                    {!native && !isCurrent && user?.id === file.owner_id && <button disabled={!!restoring}
+                      onClick={() => handleVersionAction(v, "delete")} className="p-2 rounded-lg text-red-600 hover:bg-accent"
+                      aria-label={`Delete version ${v.version_number}`}><Trash2 className="w-4 h-4" /></button>}
                     {!isCurrent && (
                       <button
                          onClick={() => handleRestore(v.id)}

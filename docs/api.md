@@ -24,6 +24,7 @@ The CloudVault backend exposes a REST API powered by FastAPI.
 | `POST` | `/api/auth/logout` | Invalidate cookie session | Yes |
 | `GET` | `/api/auth/me` | Get current user's profile | Yes |
 | `PATCH` | `/api/users/me` | Update full name or profile fields | Yes |
+| `DELETE` | `/api/users/me` | Delete the account and its data with the current password | Yes |
 | `POST` | `/api/auth/change-password` | Change account password | Yes |
 
 ---
@@ -40,6 +41,7 @@ The CloudVault backend exposes a REST API powered by FastAPI.
 | `DELETE` | `/api/files/{id}` | Soft delete (move to Trash) | Yes |
 | `GET` | `/api/files/{id}/download` | Stream file content | Yes |
 | `GET` | `/api/files/{id}/preview` | Stream file for browser preview | Yes |
+| `POST` | `/api/files/{id}/copy` | Verify and copy bytes to an owned folder | Yes |
 | `POST` | `/api/files/bulk-action` | Batch trash, move, or delete | Yes |
 
 ---
@@ -50,6 +52,8 @@ The CloudVault backend exposes a REST API powered by FastAPI.
 |---|---|---|---|
 | `GET` | `/api/files/{id}/versions` | List all historical versions of a file | Yes |
 | `POST` | `/api/files/{id}/versions` | Upload a new revision of the file | Yes |
+| `GET` | `/api/files/{id}/versions/{v_id}/download` | Download verified historical bytes as owner or editor | Yes |
+| `DELETE` | `/api/files/{id}/versions/{v_id}` | Owner removes an inactive revision | Yes |
 | `POST` | `/api/files/{id}/versions/{v_id}/restore` | Restore file to a previous version | Yes |
 
 ---
@@ -102,3 +106,16 @@ The CloudVault backend exposes a REST API powered by FastAPI.
 | `GET` | `/api/activity` | User audit log feed | Yes |
 | `GET` | `/api/notifications` | User notifications list | Yes |
 | `GET` | `/api/health` | Service health check | No |
+
+## Search and upload protocol
+
+`GET /api/files` supports `search`, `folder_id`, `category`, `tag`, `extension`, inclusive UTC dates `modified_from` and `modified_to`, and `all_folders=true`. Sort by `original_filename`, `size_bytes`, `created_at` or `updated_at`. Files with no explicit modification date use their creation timestamp. Default page size is 50, maximum 200.
+
+The profile returns `max_upload_bytes`. The multipart upload and version routes accept a UUID `Idempotency-Key`. New-file responses include `duplicate_of` when another live file in the same account matches the size and SHA-256.
+
+1. Choose a random transfer UUID. POST to `/api/files/upload/resumable/{receipt}` with filename, size_bytes, mime_type, folder_id and manifest_checksum. The manifest is SHA-256 over the concatenated **raw** SHA-256 digests of ordered 4 MiB parts. The last part can be shorter.
+2. Read received_bytes and chunk_bytes. PUT each remaining binary part to the same route with `?offset=<received_bytes>` and an `X-Part-SHA256` header. Each response acknowledges durable progress. Repeating the initial POST returns the current offset.
+3. POST to `/api/files/upload/resumable/{receipt}/complete`. The server verifies each part, assembles the file on temporary disk and atomically publishes the revision, quota and upload receipt. A completed transfer returns the same file on retry. An idle incomplete transfer expires after 24 hours.
+4. For S3 direct uploads, POST `/api/files/upload/initiate`, PUT the declared number of bytes to the returned URL, then POST `/api/files/upload/complete`. Only the owner can complete a session. The published object uses a different private key from the temporary PUT.
+
+`DELETE /api/users/me` takes a JSON body with `current_password`. The API clears cookies and removes database sessions, metadata and permissions in a single transaction. Provider deletion failures are retried.

@@ -37,9 +37,9 @@ class UploadService:
         validate_folder(db, req.folder_id, user.id)
         filename = sanitize_filename(req.filename)
         sid = uuid.uuid4()
-        key = f"users/{user.id}/temp/{sid.hex}_{filename}"
+        key = f"users/{user.id}/temp/{sid.hex}"
         storage = get_storage_provider()
-        url = storage.generate_presigned_upload_url(key, expires_in=900)
+        url = storage.generate_presigned_upload_url(key, expires_in=900, size_bytes=req.size_bytes)
         if not url:
             raise HTTPException(status_code=400, detail="Direct uploads require S3 storage. Use /api/files/upload for this server.")
         db.add(UploadSession(
@@ -55,7 +55,7 @@ class UploadService:
     async def complete(db: Session, user: User, req: UploadCompleteRequest):
         session = db.scalar(select(UploadSession).where(
             UploadSession.id == req.upload_id, UploadSession.owner_id == user.id,
-            UploadSession.expires_at > datetime.now(UTC), UploadSession.completed.is_(False),
+            UploadSession.expires_at > datetime.now(UTC), UploadSession.completed.is_(False), UploadSession.manifest_checksum.is_(None),
         ))
         if not session:
             raise HTTPException(status_code=404, detail="Upload session is invalid, expired, or already completed.")

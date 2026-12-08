@@ -15,12 +15,17 @@ import {
   KeyRound,
 } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { useRuntime } from "@/lib/runtime-context";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/utils";
 
 export default function ProfileSettingsPage() {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, logout } = useAuth();
+  const { native } = useRuntime();
+  const [password, setPassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [fullName, setFullName] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -208,6 +213,31 @@ export default function ProfileSettingsPage() {
             </div>
           </form>
         </div>
+        {!native && <form className="rounded-xl border border-border p-5 space-y-3" onSubmit={async (event) => {
+          event.preventDefault();
+          if (!confirm("Permanently delete your cloud account, all files, versions and shares?")) return;
+          setDeleting(true);
+          setDeleteError(null);
+          try {
+            await api.deleteAccount(password);
+            await logout();
+          } catch (error) {
+            setDeleteError(error instanceof Error ? error.message : "Account deletion failed.");
+          } finally {
+            setDeleting(false);
+          }
+        }}>
+          <h2 className="font-semibold">Delete cloud account</h2>
+          <p className="text-sm text-muted-foreground">This permanently removes your files, folders, version history and shares.</p>
+          <label className="block text-sm">Current password
+            <input type="password" required autoComplete="current-password" value={password}
+              onChange={(event) => setPassword(event.target.value)} className="block mt-1 border p-2 rounded bg-background" />
+          </label>
+          {deleteError && <p role="alert" className="text-sm text-red-600">{deleteError}</p>}
+          <button type="submit" disabled={deleting || !password} className="text-red-600 text-sm font-semibold disabled:opacity-50">
+            {deleting ? "Deleting account…" : "Delete account"}
+          </button>
+        </form>}
       </div>
     </DashboardLayout>
   );

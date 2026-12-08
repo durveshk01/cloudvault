@@ -5,6 +5,7 @@ export interface User {
   storage_quota_bytes: number;
   storage_used_bytes: number;
   is_active: boolean;
+  max_upload_bytes?: number;
   created_at: string;
 }
 
@@ -14,6 +15,7 @@ export interface Tag {
 }
 
 export interface FileItem {
+  duplicate_of?: string | null;
   id: string;
   owner_id: string;
   folder_id: string | null;

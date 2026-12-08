@@ -120,3 +120,9 @@ Enables arbitrary tag-based indexing and categorization.
 
 ### 3.7 `activity_logs`
 Chronological audit trail of all file and security events (e.g., `file_upload`, `file_download`, `file_share`, `file_trash`, `version_restore`).
+
+## Upload receipts and deletion recovery
+
+Revision `004_storage_cleanup` adds a cleanup table keyed by object key with an indexed due time. Upload, copy and revision writes create a durable cleanup lease before writing bytes. The transaction that publishes the metadata removes the lease. A deleted file or version enqueues the physical object in the same transaction as its quota update. The maintenance worker retries failed provider deletions.
+
+`upload_sessions` also records the resumable manifest and committed byte offset. `upload_parts` has a composite primary key on upload ID and offset. Each part owns a temporary storage key, size and SHA-256. `file_versions.deleted_at` retains an idempotency receipt for removed revisions. History, restore and quota calculations exclude those revisions. The owner/checksum index supports tenant-scoped duplicate detection. Trash timestamps are indexed for retention sweeps.

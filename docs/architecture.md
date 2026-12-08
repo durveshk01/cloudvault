@@ -98,3 +98,9 @@ class StorageProvider(ABC):
 1. **Metadata vs. Blob Separation**: Database stores only file metadata, tags, permissions, and cryptographic checksums. Physical bytes are stored in the storage provider, ensuring lightweight database backups and seamless scale.
 2. **Dual-Driver Database Auto-Detection**: SQLite for quick zero-configuration local development; PostgreSQL via `psycopg` v3 driver for production concurrency.
 3. **Immutable File Versioning**: Uploading a new version creates a new `FileVersion` record and storage key, while keeping previous versions intact for instant rollback or auditing.
+
+## Data transfer and cleanup
+
+The web uploader authenticates to FastAPI through the same-origin frontend proxy. Small files and new versions use multipart requests. New files from 8 MiB use resumable uploads. Progress for those uploads is the byte offset committed by the API. File bytes go to the private storage adapter, and SQLAlchemy commits the file, initial version, quota and activity together.
+
+A background task in each running API instance performs bounded cleanup. It expires old trash, reaps abandoned upload sessions and retries object deletion from the database queue. PostgreSQL workers use row locks when claiming deletion work. A sleeping host resumes cleanup when the application runs again.

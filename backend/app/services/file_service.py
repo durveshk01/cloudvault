@@ -1,12 +1,10 @@
 """File management service handling upload, download, metadata, versions, and trash."""
 
-import asyncio
 import hashlib
 import logging
-import tempfile
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import and_, asc, case, desc, func, or_, select, update
@@ -27,6 +25,13 @@ from app.schemas.file import (
     FileMoveRequest,
 )
 from app.services.activity_service import ActivityService
+from app.services.download_service import StoredContent, verified_spool
+from app.services.storage_cleanup import (
+    enqueue_deletion,
+    publish_object,
+    purge_object,
+    stage_object,
+)
 from app.storage import get_storage_provider
 from app.utils.file_utils import (
     CATEGORY_MAP,
@@ -68,12 +73,15 @@ def reserve_quota(db: Session, owner_id: uuid.UUID, size: int) -> None:
         raise HTTPException(status_code=400, detail="The file owner's storage quota is exceeded. Free up space and try again.")
 
 
-async def cleanup_failed_upload(db: Session, storage, key: str) -> None:
+async def cleanup_failed_upload(db: Session, key: str) -> None:
     db.rollback()
-    try:
-        await storage.delete_file(key)
-    except Exception:
-        logger.exception("Could not clean up a failed upload object")
+    await purge_object(db, key, failed_upload=True)
+
+
+def release_quota(db: Session, owner_id: uuid.UUID, size: int) -> None:
+    db.execute(update(User).where(User.id == owner_id).values(storage_used_bytes=case(
+        (User.storage_used_bytes >= size, User.storage_used_bytes - size), else_=0,
+    )))
 
 
 def category_condition(category: str):
@@ -155,11 +163,12 @@ class FileService:
         storage_key = generate_storage_key(owner_id, clean_filename)
         # End read-only validation before external storage I/O; acquire write locks
         # only for the short final transaction. Callers stage claims in before_commit.
-        db.commit()
+        stage_object(db, storage_key)
 
         storage = get_storage_provider()
         try:
             await storage.save_file_object(storage_key, upload.file)
+            publish_object(db, storage_key)
             validate_folder(db, folder_id, owner_id)
             if before_commit is not None:
                 before_commit()
@@ -182,13 +191,13 @@ class FileService:
             )
             db.commit()
         except IntegrityError:
-            await cleanup_failed_upload(db, storage, storage_key)
+            await cleanup_failed_upload(db, storage_key)
             existing = completed_upload()
             if existing is not None:
                 return existing
             raise HTTPException(status_code=409, detail="Upload conflicted with another change. Please retry.") from None
         except Exception:
-            await cleanup_failed_upload(db, storage, storage_key)
+            await cleanup_failed_upload(db, storage_key)
             raise
         db.refresh(file_record)
         return file_record
@@ -203,6 +212,10 @@ class FileService:
         starred_only: bool = False,
         trashed_only: bool = False,
         search_query: str | None = None,
+        extension: str | None = None,
+        modified_from: date | None = None,
+        modified_to: date | None = None,
+        all_folders: bool = False,
         sort_by: str = "created_at",
         sort_order: str = "desc",
         page: int = 1,
@@ -226,8 +239,19 @@ class FileService:
             query = query.where(File.is_starred.is_(True))
 
         # Folder filter (only when not searching globally and not filtering by category or starred)
-        if not search_query and not category and not starred_only and not trashed_only:
+        if folder_id is not None or not any((all_folders, search_query, category, extension, modified_from,
+                                              modified_to, starred_only, trashed_only)):
             query = query.where(File.folder_id == folder_id)
+
+        modified = func.coalesce(File.updated_at, File.created_at)
+        if extension:
+            query = query.where(func.lower(File.original_filename).endswith("." + extension.lower().lstrip("."), autoescape=True))
+        if modified_from and modified_to and modified_from > modified_to:
+            raise HTTPException(422, "The start date must precede or equal the end date.")
+        if modified_from:
+            query = query.where(modified >= datetime.combine(modified_from, time.min, UTC))
+        if modified_to and modified_to < date.max:
+            query = query.where(modified < datetime.combine(modified_to + timedelta(days=1), time.min, UTC))
 
         # Search filter
         if search_query:
@@ -252,7 +276,7 @@ class FileService:
         total = db.scalar(count_stmt) or 0
 
         # Sorting
-        sort_col = getattr(File, sort_by, File.created_at)
+        sort_col = modified if sort_by == "updated_at" else getattr(File, sort_by, File.created_at)
         if sort_order.lower() == "asc":
             query = query.order_by(asc(sort_col), File.id)
         else:
@@ -333,60 +357,35 @@ class FileService:
         storage = get_storage_provider()
         copy_filename = sanitize_filename(req.new_name or f"Copy of {source_file.original_filename}")
         new_storage_key = generate_storage_key(user.id, copy_filename)
+        content = StoredContent.from_version(source_file, source_file)
+        owner_id = user.id
+        stage_object(db, new_storage_key)
         try:
-            with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as temporary:
-                def copy_stream():
-                    for chunk in storage.get_file_stream(source_file.storage_key):
-                        temporary.write(chunk)
-                    temporary.seek(0)
-                await asyncio.to_thread(copy_stream)
-                await storage.save_file_object(new_storage_key, temporary)
-            reserve_quota(db, user.id, source_file.size_bytes)
-        except FileNotFoundError:
-            await cleanup_failed_upload(db, storage, new_storage_key)
-            raise HTTPException(status_code=404, detail="The original file content is unavailable.") from None
-        except Exception:
-            await cleanup_failed_upload(db, storage, new_storage_key)
-            raise
-
-        new_file = File(
-            owner_id=user.id,
-            folder_id=target_folder,
-            original_filename=copy_filename,
-            storage_key=new_storage_key,
-            mime_type=source_file.mime_type,
-            size_bytes=source_file.size_bytes,
-            checksum=source_file.checksum,
-            current_version=1,
-        )
-        db.add(new_file)
-        db.flush()
-
-        new_version = FileVersion(
-            file_id=new_file.id,
-            version_number=1,
-            storage_key=new_storage_key,
-            size_bytes=source_file.size_bytes,
-            checksum=source_file.checksum,
-            uploaded_by=user.id,
-        )
-        db.add(new_version)
-
-        try:
+            spool, checksum, size = await verified_spool(storage, content)
+            try:
+                await storage.save_file_object(new_storage_key, spool)
+            finally:
+                spool.close()
+            FileService.check_file_access(db, file_id, owner_id)
+            validate_folder(db, target_folder, owner_id)
+            publish_object(db, new_storage_key)
+            reserve_quota(db, owner_id, size)
+            new_file = File(
+                owner_id=owner_id, folder_id=target_folder, original_filename=copy_filename,
+                storage_key=new_storage_key, mime_type=content.mime_type, size_bytes=size,
+                checksum=checksum, current_version=1,
+            )
+            db.add(new_file)
+            db.flush()
+            db.add(FileVersion(file_id=new_file.id, version_number=1, storage_key=new_storage_key,
+                               size_bytes=size, checksum=checksum, uploaded_by=owner_id))
+            ActivityService.log_activity(db, user_id=owner_id, action="file_copied", resource_type="file",
+                                         resource_id=new_file.id, resource_name=copy_filename, commit=False)
             db.commit()
         except Exception:
-            await cleanup_failed_upload(db, storage, new_storage_key)
+            await cleanup_failed_upload(db, new_storage_key)
             raise
         db.refresh(new_file)
-
-        ActivityService.log_activity(
-            db,
-            user_id=user.id,
-            action="file_copied",
-            resource_type="file",
-            resource_id=new_file.id,
-            resource_name=new_file.original_filename,
-        )
         return new_file
 
     @staticmethod
@@ -445,47 +444,24 @@ class FileService:
         )
 
     @staticmethod
-    async def permanent_delete_file(db: Session, file_id: uuid.UUID, user_id: uuid.UUID) -> None:
-        file = db.scalar(
-            select(File)
-            .options(selectinload(File.versions))
-            .where(File.id == file_id, File.owner_id == user_id)
-        )
-        if not file or not file.is_trashed:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found in trash.")
-
-        user = db.scalar(select(User).where(User.id == user_id))
-        storage = get_storage_provider()
-
-        objects = {v.storage_key: v.size_bytes for v in file.versions}
+    async def permanent_delete_file(db: Session, file_id: uuid.UUID, user_id: uuid.UUID, *, expired_before: datetime | None = None) -> None:
+        query = select(File).where(File.id == file_id, File.owner_id == user_id, File.is_trashed.is_(True))
+        if expired_before is not None:
+            query = query.where(File.trashed_at <= expired_before)
+        file = db.scalar(query.with_for_update())
+        if file is None:
+            raise HTTPException(404, "File not found in trash.")
+        objects = {v.storage_key: v.size_bytes for v in file.versions if v.deleted_at is None}
         objects.setdefault(file.storage_key, file.size_bytes)
-        try:
-            for key in objects:
-                await storage.delete_file(key)
-        except Exception:
-            logger.exception("Could not delete all stored versions; retaining the trash record")
-            db.rollback()
-            raise HTTPException(status_code=503, detail="Storage could not delete all versions. The trash record is retained; try again.") from None
-
-        # Adjust quota
-        if user:
-            reclaimed = sum(objects.values())
-            db.execute(update(User).where(User.id == user_id).values(storage_used_bytes=case(
-                (User.storage_used_bytes >= reclaimed, User.storage_used_bytes - reclaimed), else_=0,
-            )))
-
-        filename = file.original_filename
+        enqueue_deletion(db, objects)
+        release_quota(db, user_id, sum(objects.values()))
+        ActivityService.log_activity(db, user_id=user_id, action="file_permanently_deleted",
+                                     resource_type="file", resource_id=file_id,
+                                     resource_name=file.original_filename, commit=False)
         db.delete(file)
         db.commit()
-
-        ActivityService.log_activity(
-            db,
-            user_id=user_id,
-            action="file_permanently_deleted",
-            resource_type="file",
-            resource_id=file_id,
-            resource_name=filename,
-        )
+        for key in objects:
+            await purge_object(db, key)
 
     @staticmethod
     async def upload_new_version(
@@ -510,6 +486,8 @@ class FileService:
             existing = db.get(FileVersion, receipt_id) if receipt_id else None
             if existing is not None and (existing.file_id != file_id or existing.uploaded_by != uploader_id or existing.checksum != checksum or existing.size_bytes != size_bytes):
                 raise HTTPException(status_code=409, detail="This idempotency key was already used for a different version.")
+            if existing is not None and existing.deleted_at is not None:
+                raise HTTPException(409, "This version has already been removed.")
             return existing
 
         existing = completed_version()
@@ -517,7 +495,7 @@ class FileService:
             return existing
         storage = get_storage_provider()
         storage_key = generate_storage_key(owner_id, file.original_filename)
-        db.commit()
+        stage_object(db, storage_key)
         try:
             await storage.save_file_object(storage_key, upload.file)
             db.refresh(file, with_for_update=True)
@@ -528,8 +506,9 @@ class FileService:
                 raise HTTPException(status_code=409, detail="The file was moved to trash during this upload.")
             existing = completed_version()
             if existing is not None:
-                await cleanup_failed_upload(db, storage, storage_key)
+                await cleanup_failed_upload(db, storage_key)
                 return existing
+            publish_object(db, storage_key)
             new_version_num = (db.scalar(select(func.max(FileVersion.version_number)).where(FileVersion.file_id == file.id)) or 0) + 1
             version = FileVersion(
                 id=receipt_id or uuid.uuid4(), file_id=file.id, version_number=new_version_num,
@@ -548,13 +527,13 @@ class FileService:
             )
             db.commit()
         except IntegrityError:
-            await cleanup_failed_upload(db, storage, storage_key)
+            await cleanup_failed_upload(db, storage_key)
             existing = completed_version()
             if existing is not None:
                 return existing
             raise HTTPException(status_code=409, detail="Another version was uploaded concurrently. Please retry.") from None
         except Exception:
-            await cleanup_failed_upload(db, storage, storage_key)
+            await cleanup_failed_upload(db, storage_key)
             raise
         db.refresh(version)
 
@@ -565,10 +544,44 @@ class FileService:
         FileService.check_file_access(db, file_id, user_id)
         query = (
             select(FileVersion)
-            .where(FileVersion.file_id == file_id)
+            .where(FileVersion.file_id == file_id, FileVersion.deleted_at.is_(None))
             .order_by(desc(FileVersion.version_number))
         )
         return list(db.scalars(query).all())
+
+    @staticmethod
+    def get_version(db: Session, file_id: uuid.UUID, version_id: uuid.UUID) -> FileVersion:
+        version = db.scalar(select(FileVersion).where(
+            FileVersion.file_id == file_id, FileVersion.id == version_id, FileVersion.deleted_at.is_(None),
+        ))
+        if version is None:
+            raise HTTPException(404, "File version not found.")
+        return version
+
+    @staticmethod
+    async def delete_version(db: Session, file_id: uuid.UUID, version_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        file = db.scalar(select(File).where(File.id == file_id, File.owner_id == user_id).with_for_update())
+        if file is None:
+            raise HTTPException(404, "File not found.")
+        version = FileService.get_version(db, file_id, version_id)
+        if file.is_trashed or version.version_number == file.current_version:
+            raise HTTPException(409, "Only inactive versions of a file outside trash can be removed.")
+        # Keep the receipt so a deliberately deleted version cannot reappear on upload retry.
+        key = version.storage_key
+        version.deleted_at = datetime.now(UTC)
+        db.flush()
+        retained = file.storage_key == key or db.scalar(select(FileVersion.id).where(
+            FileVersion.file_id == file_id, FileVersion.storage_key == key, FileVersion.deleted_at.is_(None),
+        ).limit(1)) is not None
+        if not retained:
+            enqueue_deletion(db, [key])
+            release_quota(db, user_id, version.size_bytes)
+        ActivityService.log_activity(db, user_id=user_id, action="file_version_deleted", resource_type="file",
+                                     resource_id=file_id, resource_name=file.original_filename,
+                                     details={"version": version.version_number}, commit=False)
+        db.commit()
+        if not retained:
+            await purge_object(db, key)
 
     @staticmethod
     async def restore_version(
@@ -581,14 +594,10 @@ class FileService:
         if perm == "viewer":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Viewer cannot restore version.")
 
-        target_version = db.scalar(
-            select(FileVersion).where(
-                FileVersion.id == version_id,
-                FileVersion.file_id == file_id,
-            )
-        )
-        if not target_version:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target version not found.")
+        db.refresh(file, with_for_update=True)
+        if file.is_trashed:
+            raise HTTPException(409, "Restore this file from trash first.")
+        target_version = FileService.get_version(db, file_id, version_id)
 
         # Set active file pointer to target version
         file.storage_key = target_version.storage_key

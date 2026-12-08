@@ -37,7 +37,7 @@ class StorageProvider(ABC):
         """Get file size in bytes."""
 
     @abstractmethod
-    def generate_presigned_upload_url(self, storage_key: str, expires_in: int = 3600) -> str | None:
+    def generate_presigned_upload_url(self, storage_key: str, expires_in: int = 3600, *, size_bytes: int | None = None) -> str | None:
         """Generate presigned upload URL if supported."""
 
     @abstractmethod

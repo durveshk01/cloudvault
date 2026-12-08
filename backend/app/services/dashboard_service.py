@@ -1,14 +1,14 @@
 """Dashboard analytics and statistics service."""
 
-from collections import defaultdict
+from datetime import UTC, datetime
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.activity import ActivityLog
 from app.models.file import File
 from app.models.folder import Folder
-from app.models.share import FileShare
+from app.models.share import FileShare, ShareLink
 from app.models.user import User
 from app.schemas.activity import ActivityResponse
 from app.schemas.dashboard import (
@@ -17,7 +17,8 @@ from app.schemas.dashboard import (
     StorageUsageResponse,
 )
 from app.schemas.file import FileResponse
-from app.utils.file_utils import get_file_category
+from app.services.file_service import category_condition
+from app.utils.file_utils import CATEGORY_MAP
 
 
 class DashboardService:
@@ -57,31 +58,22 @@ class DashboardService:
         ) or 0
 
         # Shared files count
-        shared_files_count = db.scalar(
-            select(func.count(FileShare.id)).where(
-                FileShare.shared_by == user.id,
-            )
-        ) or 0
+        valid_link = select(ShareLink.id).where(
+            ShareLink.file_id == File.id, ShareLink.is_revoked.is_(False),
+            or_(ShareLink.expires_at.is_(None), ShareLink.expires_at > datetime.now(UTC)),
+            or_(ShareLink.max_downloads.is_(None), ShareLink.download_count < ShareLink.max_downloads),
+        ).exists()
+        shared_files_count = db.scalar(select(func.count(File.id)).where(
+            File.owner_id == user.id, File.is_trashed.is_(False),
+            or_(select(FileShare.id).where(FileShare.file_id == File.id).exists(), valid_link),
+        )) or 0
 
-        # Category breakdown
-        files = db.scalars(
-            select(File).where(File.owner_id == user.id, File.is_trashed.is_(False))
-        ).all()
-
-        category_counts: dict[str, int] = defaultdict(int)
-        category_bytes: dict[str, int] = defaultdict(int)
-        for f in files:
-            cat = get_file_category(f.original_filename, f.mime_type)
-            category_counts[cat] += 1
-            category_bytes[cat] += f.size_bytes
-
+        category = case(*[(category_condition(name), name) for name in CATEGORY_MAP], else_="other").label("category")
+        grouped = select(category, func.count(), func.sum(File.size_bytes)).where(
+            File.owner_id == user.id, File.is_trashed.is_(False),
+        ).group_by("category")
         file_type_distribution = [
-            FileTypeStat(
-                category=cat,
-                count=count,
-                size_bytes=category_bytes[cat],
-            )
-            for cat, count in category_counts.items()
+            FileTypeStat(category=name, count=count, size_bytes=size) for name, count, size in db.execute(grouped)
         ]
 
         # Recent files

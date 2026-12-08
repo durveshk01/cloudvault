@@ -86,10 +86,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         path = request.url.path
 
         # Determine rate limit bucket
-        if path.startswith(("/api/auth/", "/api/public/shares/")) and (path.endswith(("/login", "/register", "/verify", "/refresh", "/change-password"))):
+        password_operation = path.startswith(("/api/auth/", "/api/public/shares/")) and path.endswith(
+            ("/login", "/register", "/verify", "/change-password")
+        )
+        if password_operation or (path == "/api/users/me" and request.method == "DELETE"):
             max_req, window = parse_rate_limit(settings.RATE_LIMIT_AUTH)
             bucket = "auth"
-        elif path.startswith("/api/files/upload"):
+        elif request.method == "PUT" and path.startswith("/api/files/upload/resumable/"):
+            max_req, window = parse_rate_limit(settings.RATE_LIMIT_DEFAULT)
+            bucket = "upload_parts"
+        elif path.startswith("/api/files/upload") or (request.method == "POST" and path.endswith("/versions")):
             max_req, window = parse_rate_limit(settings.RATE_LIMIT_UPLOAD)
             bucket = "upload"
         elif path.startswith("/api/"):

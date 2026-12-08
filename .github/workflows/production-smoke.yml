@@ -1,0 +1,45 @@
+name: Production smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'render.yaml'
+      - '.github/workflows/production-smoke.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: cloudvault-production-smoke
+      cancel-in-progress: false
+    env:
+      CLOUDVAULT_TEST_URL: https://cloudvault-frontend-tnwe.onrender.com
+      CLOUDVAULT_BACKEND_URL: https://cloudvault-backend-wg5r.onrender.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Check public endpoints and wait for the Render release
+        run: |
+          node scripts/check-release.mjs
+          node scripts/check-deployment.mjs --timeout 180000
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Verify real accounts, file checksums, sharing and transfer recovery
+        run: npx playwright test --config=lifecycle.config.ts
+        working-directory: frontend

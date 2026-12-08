@@ -26,6 +26,7 @@ class File(Base):
     __tablename__ = "files"
     __table_args__ = (
         Index("ix_files_owner_trash_folder", "owner_id", "is_trashed", "folder_id"),
+        Index("ix_files_owner_checksum", "owner_id", "checksum"),
         Index("ix_files_owner_created", "owner_id", "created_at"),
     )
 
@@ -49,7 +50,7 @@ class File(Base):
     checksum: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_trashed: Mapped[bool] = mapped_column(Boolean, default=False)
     trashed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
+        DateTime(timezone=True), nullable=True, index=True
     )
     trash_batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
     is_starred: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -90,6 +91,8 @@ class FileVersion(Base):
 
     __tablename__ = "file_versions"
     __table_args__ = (UniqueConstraint("file_id", "version_number", name="uq_file_versions_number"),)
+
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid, primary_key=True, default=uuid.uuid4

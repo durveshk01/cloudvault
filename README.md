@@ -32,6 +32,8 @@ The current Android build bundles the complete interface with Capacitor and stor
 - **Interactive Feedback**: Native non-blocking toast notifications for uploads, bulk actions, and link sharing.
 - **PWA Ready**: Web App Manifest and mobile viewport meta for progressive web installation.
 
+New web uploads from 8 MiB resume in 4 MiB parts. After an interruption, select the same file in the same folder and account. Each part and the assembled file are hashed. The uploader reports when another file in the same vault has matching bytes. Separate entries keep their own history and quota.
+
 ### 🔒 Enterprise Sharing & Access Control
 - **Direct User Sharing**: Share files with other registered users as a **Viewer** or **Editor**.
 - **Expiring Public Links**: Generate tokenized share links with custom expiration dates (`expires_at`).
@@ -44,10 +46,12 @@ The current Android build bundles the complete interface with Capacitor and stor
 - **Instant Rollback**: Restore any past version with a single click while preserving complete audit history.
 - **SHA-256 Checksums**: Every uploaded revision has an automatic cryptographic checksum calculated to guarantee data integrity.
 
+The web version-history dialog can download a specific revision and remove obsolete revisions. The active revision is protected. In **Settings → Profile**, the owner can delete a cloud account by confirming the current password.
+
 ### 📊 Storage & Audit Intelligence
 - **Interactive Visualizations**: Recharts-powered pie charts and bar charts breaking down disk usage by file category.
 - **Quota Tracking**: Real-time warnings when storage consumption reaches 75% or 90% of account limits.
-- **Activity Log**: Comprehensive audit trail recording uploads, downloads, sharing events, and restorations.
+- **Activity Log**: Account activity records uploads, edits, sharing changes and restorations.
 - **Soft Delete & Trash Purge**: Two-stage trash management with instant restoration or permanent purging.
 
 ---
@@ -134,7 +138,7 @@ pip install -r requirements.txt
 alembic upgrade head
 
 # Seed initial demo account and sample files
-python app/scripts/seed.py
+python -m app.scripts.seed
 
 # Launch FastAPI server
 uvicorn app.main:app --reload --port 8000
@@ -157,12 +161,12 @@ Visit `http://localhost:3000` in your browser.
 
 ## 🔑 Demo Account Credentials
 
-Use the pre-seeded account to explore all features instantly:
+An explicitly seeded development installation creates this account.
 
 - **Email**: `demo@cloudvault.com`
 - **Password**: `DemoPassword123!`
 
-*(The login screen also includes a one-click "Fill Demo Credentials" button).*
+Production signup and login use individual accounts.
 
 ---
 
@@ -217,3 +221,10 @@ Comprehensive engineering documentation is available in the [`docs/`](./docs) di
 ## ⚖️ License
 
 Distributed under the MIT License. Built for B.Tech Computer Science & Engineering portfolio demonstration.
+
+
+## Verify the web release
+
+Install the Python dependencies from `backend/requirements-dev.txt`, run `npm ci` and `npm run build` in `frontend`, then install Chromium with `npx playwright install chromium`. From the repository root run `python scripts/test-system.py`. It starts both services, migrates a disposable database, drives two browser scenarios and checks a file after restarting the backend. Ports 8000 and 3101 must be available.
+
+The production smoke workflow waits for the expected Render revisions and exercises the public HTTPS URLs with disposable accounts. [Deployment guide](docs/deployment.md) · [API reference](docs/api.md) · [Security model](docs/security.md)

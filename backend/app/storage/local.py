@@ -1,6 +1,7 @@
 """Local filesystem storage provider."""
 
 import asyncio
+import glob
 import os
 import shutil
 import uuid
@@ -79,12 +80,14 @@ class LocalStorageProvider(StorageProvider):
 
     async def delete_file(self, storage_key: str) -> bool:
         target_path = self._resolve_path(storage_key)
-        if not target_path.exists():
-            return False
-
         def _remove():
-            target_path.unlink()
-            return True
+            existed = target_path.exists()
+            target_path.unlink(missing_ok=True)
+            # A process can die between spooling bytes and publishing the object.
+            pattern = "." + glob.escape(target_path.name) + "." + "[0-9a-f]" * 32 + ".part"
+            for partial in target_path.parent.glob(pattern):
+                partial.unlink(missing_ok=True)
+            return existed
 
         return await asyncio.to_thread(_remove)
 
@@ -98,7 +101,7 @@ class LocalStorageProvider(StorageProvider):
             raise FileNotFoundError(f"File not found: {storage_key}")
         return await asyncio.to_thread(lambda: target_path.stat().st_size)
 
-    def generate_presigned_upload_url(self, storage_key: str, expires_in: int = 3600) -> str | None:
+    def generate_presigned_upload_url(self, storage_key: str, expires_in: int = 3600, *, size_bytes: int | None = None) -> str | None:
         return None
 
     def generate_presigned_download_url(self, storage_key: str, filename: str, expires_in: int = 3600) -> str | None:

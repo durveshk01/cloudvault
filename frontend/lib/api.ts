@@ -269,6 +269,10 @@ class ApiClient {
     folder_id?: string | null;
     category?: string;
     tag?: string;
+    all_folders?: boolean;
+    extension?: string;
+    modified_from?: string;
+    modified_to?: string;
     search?: string;
     sort_by?: string;
     sort_order?: string;
@@ -279,6 +283,10 @@ class ApiClient {
     if (params.folder_id) q.set("folder_id", params.folder_id);
     if (params.category && params.category !== "all") q.set("category", params.category);
     if (params.tag) q.set("tag", params.tag);
+    if (params.all_folders) q.set("all_folders", "true");
+    if (params.extension) q.set("extension", params.extension);
+    if (params.modified_from) q.set("modified_from", params.modified_from);
+    if (params.modified_to) q.set("modified_to", params.modified_to);
     if (params.search) q.set("search", params.search);
     if (params.sort_by) q.set("sort_by", params.sort_by);
     if (params.sort_order) q.set("sort_order", params.sort_order);
@@ -288,7 +296,63 @@ class ApiClient {
     return this.request<Paginated<FileItem>>(`/api/files?${q.toString()}`);
   }
 
+  private async uploadInParts(file: File, folderId: string | null, options: UploadOptions): Promise<FileItem> {
+    const generation = this.authGeneration;
+    const owner = (await this.getMe()).id;
+    const chunkBytes = 4 * 1024 * 1024;
+    const digests: string[] = [];
+    const fingerprint = new Uint8Array(Math.ceil(file.size / chunkBytes) * 32);
+    const check = () => {
+      this.requireCurrentSession(generation);
+      if (options.signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
+    };
+    const hex = (bytes: Uint8Array) => Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+    for (let offset = 0; offset < file.size; offset += chunkBytes) {
+      check();
+      const block = await file.slice(offset, offset + chunkBytes).arrayBuffer();
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", block));
+      fingerprint.set(digest, digests.length * 32);
+      digests.push(hex(digest));
+    }
+    const manifest = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", fingerprint)));
+    const selection = JSON.stringify([owner, folderId, file.name, manifest]);
+    const storageKey = "cv_upload_" + hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(selection))));
+    check();
+    const receipt = localStorage.getItem(storageKey) || crypto.randomUUID();
+    localStorage.setItem(storageKey, receipt);
+    const endpoint = "/api/files/upload/resumable/" + receipt;
+    type State = { received_bytes: number; chunk_bytes: number; file_id: string | null };
+    try {
+      let state = await this.request<State>(endpoint, {
+        method: "POST", signal: options.signal, body: JSON.stringify({
+          filename: file.name, size_bytes: file.size, mime_type: file.type || null, folder_id: folderId, manifest_checksum: manifest,
+        }),
+      });
+      if (state.chunk_bytes !== chunkBytes) throw new ApiError("Reload the app to use the current upload format.", 409);
+      while (!state.file_id && state.received_bytes < file.size) {
+        check();
+        const offset = state.received_bytes;
+        options.onProgress?.(Math.floor(100 * offset / file.size));
+        state = await this.request<State>(endpoint + "?offset=" + offset, {
+          method: "PUT", signal: options.signal, body: file.slice(offset, offset + chunkBytes),
+          headers: { "Content-Type": "application/octet-stream", "X-Part-SHA256": digests[offset / chunkBytes] },
+        });
+        if (state.received_bytes !== Math.min(file.size, offset + chunkBytes)) throw new ApiError("Unexpected upload offset.", 409);
+      }
+      check();
+      const uploaded = state.file_id ? await this.getFile(state.file_id) :
+        await this.request<FileItem>(endpoint + "/complete", { method: "POST", signal: options.signal });
+      localStorage.removeItem(storageKey);
+      options.onProgress?.(100);
+      return uploaded;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 410) localStorage.removeItem(storageKey);
+      throw error;
+    }
+  }
+
   async uploadFile(file: File, folderId?: string | null, options: UploadOptions = {}): Promise<FileItem> {
+    if (!isNative() && file.size >= 8 * 1024 * 1024) return this.uploadInParts(file, folderId || null, options);
     const q = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : "";
     return this.uploadMultipart<FileItem>(`/api/files/upload${q}`, file, options);
   }
@@ -297,7 +361,7 @@ class ApiClient {
     const generation = this.authGeneration;
     this.requireCurrentSession(generation);
     if (isNative()) throw new ApiError("Choose files using the Android file picker.", 400);
-    if (!file.size || file.size > 100 * 1024 * 1024) throw new ApiError("Choose a nonempty file up to 100 MB.", 400);
+    if (!file.size) throw new ApiError("Choose a nonempty file.", 400);
     if (options.signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
     if (!this.token || Date.now() >= this.expiresAt - 30_000) await this.refresh();
     this.requireCurrentSession(generation);
@@ -424,6 +488,26 @@ class ApiClient {
 
   async uploadNewVersion(fileId: string, file: File, options: UploadOptions = {}): Promise<FileVersion> {
     return this.uploadMultipart<FileVersion>(`/api/files/${fileId}/versions`, file, options);
+  }
+
+  async downloadVersion(file: FileItem, version: FileVersion): Promise<void> {
+    const generation = this.authGeneration;
+    const response = await this.fetchResponse(`/api/files/${file.id}/versions/${version.id}/download`);
+    const blob = await readFileResponse(response, {
+      filename: file.original_filename, mime: file.mime_type, checksum: version.checksum, size: version.size_bytes,
+    });
+    this.requireCurrentSession(generation);
+    saveBrowserBlob(blob, file.original_filename);
+  }
+
+  async deleteVersion(fileId: string, versionId: string): Promise<void> {
+    await this.request(`/api/files/${fileId}/versions/${versionId}`, { method: "DELETE" });
+  }
+
+  async deleteAccount(currentPassword: string): Promise<void> {
+    await this.request("/api/users/me", {
+      method: "DELETE", body: JSON.stringify({ current_password: currentPassword }),
+    });
   }
 
   async restoreVersion(fileId: string, versionId: string): Promise<FileItem> {

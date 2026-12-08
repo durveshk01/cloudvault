@@ -25,7 +25,7 @@ export default function RecentPage() {
   const loadRecent = () => {
     setIsLoading(true);
     setHasLoadError(false);
-    api.getFiles({ sort_by: "created_at", sort_order: "desc", page_size: 50 })
+    api.getFiles({ all_folders: true, sort_by: "updated_at", sort_order: "desc", page_size: 50 })
       .then((res) => setFiles(res.items))
       .catch(() => setHasLoadError(true))
       .finally(() => setIsLoading(false));
@@ -42,7 +42,7 @@ export default function RecentPage() {
           <div>
             <h1 className="text-xl font-bold text-foreground">Recent Files</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Recently uploaded, accessed, or modified files.
+              Recently uploaded or modified files across your folders.
             </p>
           </div>
 

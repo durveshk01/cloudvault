@@ -124,11 +124,11 @@ class S3StorageProvider(StorageProvider):
 
         return await asyncio.to_thread(_size)
 
-    def generate_presigned_upload_url(self, storage_key: str, expires_in: int = 3600) -> str | None:
+    def generate_presigned_upload_url(self, storage_key: str, expires_in: int = 3600, *, size_bytes: int | None = None) -> str | None:
         try:
             url = self.client.generate_presigned_url(
                 ClientMethod="put_object",
-                Params={"Bucket": self.bucket, "Key": storage_key},
+                Params={"Bucket": self.bucket, "Key": storage_key, **({"ContentLength": size_bytes} if size_bytes is not None else {})},
                 ExpiresIn=expires_in,
             )
             return url

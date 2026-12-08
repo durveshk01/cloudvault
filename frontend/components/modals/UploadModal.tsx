@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Camera as CameraIcon, Upload, X, CheckCircle, AlertCircle, File as FileIcon, RefreshCw } from "lucide-react";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { formatBytes } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
 import { useDialog } from "@/lib/use-dialog";
@@ -23,6 +24,8 @@ export function UploadModal({ isOpen, onClose, folderId, versionFileId, onUpload
   const toastRef = useRef(toast); toastRef.current = toast;
   const complete = useRef(onUploadComplete); complete.current = onUploadComplete;
   const { native, device, refreshTransfers } = useRuntime();
+  const { user } = useAuth();
+  const maxBytes = device ? 100 * 1024 * 1024 : user?.max_upload_bytes;
   const dialog = useDialog(isOpen, onClose);
   const [tasks, setTasks] = useState<UploadTask[]>([]);
   const [staged, setStaged] = useState<StagedFile[]>([]);
@@ -47,9 +50,9 @@ export function UploadModal({ isOpen, onClose, folderId, versionFileId, onUpload
       const options = { requestId: task.id, signal: controller.signal, onProgress: (progress: number) => update(task.id, { progress }) };
       const upload = task.versionFileId ? api.uploadNewVersion(task.versionFileId, task.file, options) : api.uploadFile(task.file, task.folderId, options);
       void upload
-        .then(() => {
+        .then((result) => {
           update(task.id, { status: "success", progress: 100 });
-          if (alive.current) { toastRef.current.success(`Uploaded ${task.file.name}`); complete.current?.(); window.dispatchEvent(new Event("refresh_files")); }
+          if (alive.current) { toastRef.current.success("duplicate_of" in result && result.duplicate_of ? `Uploaded ${task.file.name}. A matching file is already in your vault.` : `Uploaded ${task.file.name}`); complete.current?.(); window.dispatchEvent(new Event("refresh_files")); }
         }).catch((error) => {
           if (error.name === "AbortError") update(task.id, { status: "cancelled", errorMessage: "Cancelled. You can retry this file." });
           else { update(task.id, { status: "error", errorMessage: error.message || "Upload failed." }); if (alive.current) toastRef.current.error(error.message || "Upload failed."); }
@@ -75,7 +78,11 @@ export function UploadModal({ isOpen, onClose, folderId, versionFileId, onUpload
     if (versionFileId && selected.length !== 1) { toast.error("Choose one file for a new version."); return; }
     if (selected.length > 20) { toast.error("Choose up to 20 files at a time."); return; }
     const valid = selected.filter((file) => {
-      if (!file.size || file.size > 100 * 1024 * 1024) { toast.error(`${file.name}: choose a nonempty file up to 100 MB.`); return false; }
+      if (!file.size) { toast.error("Choose a nonempty file."); return false; }
+      if (maxBytes && file.size > maxBytes) {
+        toast.error(`${file.name} exceeds the ${formatBytes(maxBytes)} upload limit.`);
+        return false;
+      }
       return true;
     });
     const newTasks: UploadTask[] = valid.map((file) => ({ id: crypto.randomUUID(), file, folderId: folderId || null, versionFileId, progress: 0, status: "pending" }));
@@ -128,10 +135,10 @@ export function UploadModal({ isOpen, onClose, folderId, versionFileId, onUpload
         <input type="file" multiple={!versionFileId} ref={input} aria-label="Choose files to upload" onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} className="hidden" />
         <button type="button" disabled={picking} onClick={choose} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); if (!native) addFiles(event.dataTransfer.files); }}
           className={`w-full border-2 border-dashed rounded-xl p-6 flex flex-col items-center gap-2 text-center disabled:opacity-50 ${dragging ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950" : "border-border hover:bg-accent/40"}`}>
-          <Upload className="w-8 h-8 text-indigo-600" /><span className="text-sm font-semibold">{picking ? "Preparing encrypted files…" : native ? "Choose files" : "Choose files or drag them here"}</span><span className="text-xs text-muted-foreground">{versionFileId ? "One file per version" : "Up to 20 files at a time"} · 100 MB per file</span>
+          <Upload className="w-8 h-8 text-indigo-600" /><span className="text-sm font-semibold">{picking ? "Preparing encrypted files…" : native ? "Choose files" : "Choose files or drag them here"}</span><span className="text-xs text-muted-foreground">{versionFileId ? "One file per version" : "Up to 20 files at a time"}{maxBytes ? ` · ${formatBytes(maxBytes)} per file` : ""}</span>
         </button>
         {native && <div className="space-y-2"><button type="button" disabled={picking || !cameraAvailable} onClick={capture} className="w-full flex items-center justify-center gap-2 py-3 text-sm rounded-xl border border-border hover:bg-accent disabled:opacity-50"><CameraIcon className="w-4 h-4" />Take photo</button><p className="text-xs text-muted-foreground">{device ? "Photos and selected files are imported into encrypted private storage on your phone. No server or internet connection is needed." : cameraAvailable ? "Photos and selected files are encrypted on this device before upload. Android continues queued jobs after app restarts." : "A camera is unavailable. Choose files to upload an existing photo or document."}</p></div>}
-        {!native && <p className="text-xs text-muted-foreground">Two uploads run at a time. This dialog can close while uploads continue; keep this page open. Retry uses the same upload key.</p>}
+        {!native && <p className="text-xs text-muted-foreground">You can close this dialog while files upload. To resume a file of 8 MB or larger after reopening the app, select it again in the same folder.</p>}
         {staged.length > 0 && <section className="border border-border p-3 rounded-xl space-y-2"><h3 className="text-xs font-semibold">Recovered files ready to upload</h3>{staged.map((file) => <p key={file.id} className="text-xs truncate">{file.name} · {formatBytes(file.size)}</p>)}<button disabled={picking} onClick={async () => { setPicking(true); try { await enqueue(staged); } catch (error) { toast.error(error instanceof Error ? error.message : "Could not queue saved files."); } finally { setPicking(false); } }} className="text-xs font-semibold text-indigo-600 py-2">Queue recovered files</button></section>}
         {native ? <TransferList kind="upload" /> : <div className="space-y-2">{tasks.map((task) => <div key={task.id} className="p-3 rounded-xl border border-border space-y-2">
           <div className="flex items-center justify-between gap-2 text-xs"><span className="font-medium truncate flex items-center gap-1.5"><FileIcon className="w-3.5 h-3.5 shrink-0" />{task.file.name}</span><span className="text-muted-foreground shrink-0">{formatBytes(task.file.size)}</span></div>

@@ -30,6 +30,7 @@ import { ShareModal } from "@/components/modals/ShareModal";
 import { VersionHistoryModal } from "@/components/modals/VersionHistoryModal";
 import { OrganizeAction, OrganizeFileModal } from "@/components/modals/OrganizeFileModal";
 import { LoadError } from "@/components/ui/LoadError";
+import { useRuntime } from "@/lib/runtime-context";
 import { api } from "@/lib/api";
 import { BreadcrumbItem, FileItem, FolderItem } from "@/types";
 
@@ -40,6 +41,12 @@ function FilesContent() {
   const folderIdParam = searchParams.get("folder_id");
   const searchParam = searchParams.get("search");
 
+  const { device } = useRuntime();
+  const [showFilters, setShowFilters] = useState(false);
+  const [extension, setExtension] = useState("");
+  const [modifiedFrom, setModifiedFrom] = useState("");
+  const [modifiedTo, setModifiedTo] = useState("");
+  const filtering = Boolean(extension || modifiedFrom || modifiedTo);
   const currentFolderId = folderIdParam;
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
@@ -75,10 +82,13 @@ function FilesContent() {
     setHasLoadError(false);
     try {
       const [folderList, trail, fileData] = await Promise.all([
-        !searchParam && category === "all" ? api.getFolders(currentFolderId) : Promise.resolve([]),
+        !searchParam && !filtering && category === "all" ? api.getFolders(currentFolderId) : Promise.resolve([]),
         currentFolderId ? api.getBreadcrumbs(currentFolderId) : Promise.resolve([]),
         api.getFiles({
-        folder_id: searchParam ? undefined : currentFolderId,
+        folder_id: currentFolderId,
+        extension: extension || undefined,
+        modified_from: modifiedFrom || undefined,
+        modified_to: modifiedTo || undefined,
         category: category !== "all" ? category : undefined,
         search: searchParam || undefined,
         sort_by: sortBy,
@@ -101,13 +111,13 @@ function FilesContent() {
     } finally {
       if (generation === loadGeneration.current) setIsLoading(false);
     }
-  }, [currentFolderId, category, sortBy, sortOrder, currentPage, searchParam]);
+  }, [currentFolderId, category, sortBy, sortOrder, currentPage, searchParam, extension, filtering, modifiedFrom, modifiedTo]);
 
   useEffect(() => {
     setCurrentPage(1);
     setSelectedFileIds([]);
     setDetailsFile(null);
-  }, [folderIdParam, searchParam, category, sortBy, sortOrder]);
+  }, [folderIdParam, searchParam, category, sortBy, sortOrder, extension, modifiedFrom, modifiedTo]);
 
   useEffect(() => {
     void loadData();
@@ -228,6 +238,8 @@ function FilesContent() {
 
             {/* Sort & View Mode */}
             <div className="flex items-center gap-2 self-end sm:self-auto">
+              {!device && <button type="button" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}
+                className="inline-flex items-center gap-1 rounded border px-2 py-1"><Filter className="w-4 h-4" />Filters</button>}
               {/* Sort Selector */}
               <div className="flex items-center gap-1.5 bg-accent/30 border border-border rounded-lg px-2 py-1">
                 <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
@@ -241,6 +253,7 @@ function FilesContent() {
                   }}
                   className="bg-transparent text-foreground focus:outline-none text-xs"
                 >
+                  {!device && <option value="updated_at_desc">Last modified</option>}
                   <option value="created_at_desc">Newest First</option>
                   <option value="created_at_asc">Oldest First</option>
                   <option value="original_filename_asc">Name (A-Z)</option>
@@ -278,6 +291,17 @@ function FilesContent() {
             </div>
           </div>
 
+          {!device && showFilters && <div className="flex flex-wrap items-end gap-3 text-xs">
+            <label>Extension<input value={extension} maxLength={32} placeholder="pdf"
+              onChange={(e) => setExtension(e.target.value.replace(/^\./, "").replace(/[^\w-]/g, ""))}
+              className="block mt-1 border rounded bg-background p-2 w-24" /></label>
+            <label>Modified from<input type="date" value={modifiedFrom} max={modifiedTo || undefined}
+              onChange={(e) => setModifiedFrom(e.target.value)} className="block mt-1 border rounded bg-background p-2" /></label>
+            <label>Modified through<input type="date" value={modifiedTo} min={modifiedFrom || undefined}
+              onChange={(e) => setModifiedTo(e.target.value)} className="block mt-1 border rounded bg-background p-2" /></label>
+            {filtering && <button onClick={() => { setExtension(""); setModifiedFrom(""); setModifiedTo(""); }}
+              className="p-2 text-indigo-600">Clear filters</button>}
+          </div>}
           {/* Folders Section (if present) */}
           {folders.length > 0 && (
             <div className="space-y-3">

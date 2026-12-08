@@ -29,6 +29,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      - name: Check installed Python dependencies
+        run: python -m pip check
+
+      - name: Audit application dependencies
+        run: pip-audit -r requirements.txt
+
       - name: Run Ruff
         run: ruff check app tests migrations
 
@@ -39,6 +45,15 @@ jobs:
   frontend-build:
     name: Frontend Build & Typecheck
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: cloudvault_ci
+        ports:
+          - 127.0.0.1:5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 15
     defaults:
       run:
         working-directory: ./frontend
@@ -56,6 +71,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Audit web dependencies
+        run: npm audit --audit-level=high
 
       - name: Run ESLint
         run: npm run lint
@@ -77,3 +95,17 @@ jobs:
 
       - name: Verify browser document downloads
         run: npm run test:e2e
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install API for full-stack tests
+        run: python -m pip install -r ../backend/requirements.txt
+
+      - name: Verify browser, PostgreSQL, storage and restart persistence
+        run: python ../scripts/test-system.py
+        env:
+          CLOUDVAULT_TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/cloudvault_ci

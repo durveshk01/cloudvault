@@ -10,6 +10,7 @@ from app.schemas.tag import TagResponse
 
 
 class FileResponse(BaseModel):
+    duplicate_of: uuid.UUID | None = None
     id: uuid.UUID
     owner_id: uuid.UUID
     folder_id: uuid.UUID | None = None
@@ -112,3 +113,13 @@ class UploadCompleteRequest(BaseModel):
     mime_type: str | None = Field(None, max_length=255)
     folder_id: uuid.UUID | None = None
     checksum: str | None = Field(None, pattern=r"^[a-fA-F0-9]{64}$")
+
+
+class ResumableUploadRequest(UploadInitiateRequest):
+    manifest_checksum: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class ResumableUploadState(BaseModel):
+    received_bytes: int
+    chunk_bytes: int
+    file_id: uuid.UUID | None = None

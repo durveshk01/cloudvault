@@ -7,7 +7,7 @@ services:
     plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: python -m app.scripts.migrate && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    startCommand: python -m app.scripts.migrate && uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log
     healthCheckPath: /health/ready
     envVars:
       - key: DATABASE_URL
@@ -28,6 +28,8 @@ services:
         value: s3
       # Supply credentials for an existing private S3/R2/MinIO bucket.
       # Never store production uploads on a free service's ephemeral /tmp disk.
+      - key: MAX_FILE_SIZE_MB
+        value: "50"
       - key: S3_BUCKET
         sync: false
       - key: S3_ENDPOINT_URL

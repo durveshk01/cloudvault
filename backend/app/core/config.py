@@ -38,7 +38,8 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = Field(5, ge=1, le=50)
     DB_MAX_OVERFLOW: int = Field(5, ge=0, le=50)
 
-    TRASH_RETENTION_DAYS: int = 30
+    TRASH_RETENTION_DAYS: int = Field(30, ge=1)
+    MAINTENANCE_INTERVAL_SECONDS: int = Field(300, ge=0)
 
     RATE_LIMIT_AUTH: str = "10/minute"
     RATE_LIMIT_UPLOAD: str = "30/minute"

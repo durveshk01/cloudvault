@@ -33,6 +33,7 @@ def get_recent_files(
     files, _ = FileService.get_files(
         db,
         user_id=current_user.id,
+        all_folders=True,
         sort_by="created_at",
         sort_order="desc",
         page=1,
