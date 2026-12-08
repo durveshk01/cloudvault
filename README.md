@@ -220,7 +220,7 @@ Comprehensive engineering documentation is available in the [`docs/`](./docs) di
 
 ## ⚖️ License
 
-Distributed under the MIT License. Built for B.Tech Computer Science & Engineering portfolio demonstration.
+Distributed under the MIT License. Built for B.Tech Computer Science & Engineering Demonstration.
 
 
 ## Verify the web release
