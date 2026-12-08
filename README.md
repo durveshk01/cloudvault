@@ -225,6 +225,6 @@ Distributed under the MIT License. Built for B.Tech Computer Science & Engineeri
 
 ## Verify the web release
 
-Install the Python dependencies from `backend/requirements-dev.txt`, run `npm ci` and `npm run build` in `frontend`, then install Chromium with `npx playwright install chromium`. From the repository root run `python scripts/test-system.py`. It starts both services, migrates a disposable database, drives two browser scenarios and checks a file after restarting the backend. Ports 8000 and 3101 must be available.
+Install the Python dependencies from `backend/requirements-dev.txt`, run `npm ci` and `npm run build` in `frontend`, then install Chromium with `npx playwright install chromium`. From the repository root run `python scripts/test-system.py`. It starts both services, migrates a disposable database, drives two browser scenarios and checks a file after restarting the backend. The defaults are API port 8000 and frontend port 3101. To use another API port, set `INTERNAL_BACKEND_URL` when building the frontend and set `CLOUDVAULT_TEST_API_PORT` to that port for the runner. Use `CLOUDVAULT_TEST_WEB_PORT` to change the test frontend port.
 
 The production smoke workflow waits for the expected Render revisions and exercises the public HTTPS URLs with disposable accounts. [Deployment guide](docs/deployment.md) · [API reference](docs/api.md) · [Security model](docs/security.md)

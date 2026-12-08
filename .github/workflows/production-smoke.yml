@@ -8,6 +8,8 @@ on:
       - 'backend/**'
       - 'frontend/**'
       - 'render.yaml'
+      - 'scripts/check-release.mjs'
+      - 'scripts/check-deployment.mjs'
       - '.github/workflows/production-smoke.yml'
 
 permissions:

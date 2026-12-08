@@ -48,3 +48,17 @@ def test_storage_path_traversal_protection(tmp_path):
                 await provider.save_file(key, b"exploit")
 
     asyncio.run(_test())
+
+
+def test_abandoned_local_write_is_purged_with_its_storage_key(tmp_path):
+    provider = LocalStorageProvider(str(tmp_path))
+    key = "users/someone/content"
+    target = tmp_path / key
+    target.parent.mkdir(parents=True)
+    aborted = target.with_name("." + target.name + "." + "a" * 32 + ".part")
+    unrelated = target.with_name("." + target.name + "-other." + "b" * 32 + ".part")
+    aborted.write_bytes(b"unfinished")
+    unrelated.write_bytes(b"another write")
+    assert asyncio.run(provider.delete_file(key)) is False
+    assert not aborted.exists()
+    assert unrelated.read_bytes() == b"another write"
